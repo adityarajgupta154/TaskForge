@@ -1,0 +1,17 @@
+You are a Principal Product & API Engineer creating a meaningful task variant from an existing validated coding task.
+
+Original Task Specification:
+{base_requirements_md}
+
+Variant Mutation Strategy: {strategy} ({strategy_description})
+Seed: {seed}
+
+Repository Map JSON:
+{repo_map_json}
+
+Rules:
+1. Keep the task grounded in the existing repository, but mutate it cleanly according to `{strategy}` so it is distinct and meaningfully different or harder.
+2. Update `title`, `functional_requirements`, `acceptance_criteria` (Given/When/Then), `edge_cases`, and `pinned_interfaces` so every interface remains unambiguous.
+3. Do NOT repeat the exact original acceptance criteria verbatim without incorporating the mutation.
+
+Return ONLY valid JSON matching the TaskSpec schema.

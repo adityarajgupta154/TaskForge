@@ -1,0 +1,13 @@
+[project]
+name = "taskforge-backend"
+version = "0.1.0"
+description = "TaskForge coding task factory backend"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v"
+markers = [
+    "e2e: end-to-end smoke test requiring live LLM API key and Docker",
+]

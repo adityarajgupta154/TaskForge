@@ -1,0 +1,7 @@
+Previous attempt failed validation gate `{failed_gate}`.
+Failure reason: {failure_reason}
+
+Exact error logs:
+{error_logs}
+
+Fix the root cause precisely so `{failed_gate}` and all prior gates pass.

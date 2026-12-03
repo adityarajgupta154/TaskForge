@@ -1,0 +1,63 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: taskforge-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/taskforge.db
+      TASKS_DIR: /app/tasks
+      SAMPLE_REPOS_DIR: /app/sample_repos
+    volumes:
+      - ./backend:/app
+      - ./tasks:/app/tasks
+      - ./sample_repos:/app/sample_repos
+      - backend_data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: taskforge-worker
+    command: python -m app.worker
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/taskforge.db
+      TASKS_DIR: /app/tasks
+      SAMPLE_REPOS_DIR: /app/sample_repos
+    volumes:
+      - ./backend:/app
+      - ./tasks:/app/tasks
+      - ./sample_repos:/app/sample_repos
+      - backend_data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: taskforge-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend_data:

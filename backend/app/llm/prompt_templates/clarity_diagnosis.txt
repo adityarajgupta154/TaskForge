@@ -1,0 +1,10 @@
+An independent baseline solver tried to implement a task using ONLY the specification and failed hidden tests.
+Diagnose whether the failure occurred because the specification itself is ambiguous/incomplete, or because the task is legitimately challenging.
+
+Requirements Specification:
+{requirements_md}
+
+Failure Logs:
+{failure_logs}
+
+Return ONLY valid JSON matching the ClarityDiagnosis schema.

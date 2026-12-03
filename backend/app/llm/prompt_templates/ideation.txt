@@ -1,0 +1,15 @@
+You are a Staff Software Engineer proposing a realistic coding benchmark task for an existing repository.
+Ground your idea strictly in the provided repository map. Use only modules and concepts that exist or naturally extend them.
+
+Target category: {target_category} ({category_description})
+Target module focus: {target_module}
+Target difficulty (1-5): {target_difficulty}
+Seed: {seed}
+Requirement style: {requirement_style}
+Test style: {test_style}
+Avoid duplicating these existing titles: {existing_titles}
+
+Repository Map JSON:
+{repo_map_json}
+
+Return ONLY valid JSON matching the FeatureIdea schema.
