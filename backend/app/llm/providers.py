@@ -4,7 +4,7 @@ from collections import deque
 from typing import Any, Callable
 import httpx
 
-from app.llm.base import BaseLLMProvider, LLMError, LLMResult
+from app.llm.base import BaseLLMProvider, LLMAuthError, LLMError, LLMResult
 
 # Approximate per-1M-token USD pricing for cost estimation when provider omits cost.
 _MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
@@ -60,6 +60,10 @@ class OpenAIProvider(BaseLLMProvider):
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         with httpx.Client(timeout=60.0) as client:
             resp = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+        if resp.status_code in (401, 403):
+            raise LLMAuthError(
+                f"OpenAIProvider authentication failed (HTTP {resp.status_code}): check LLM_API_KEY / OPENAI_API_KEY."
+            )
         if resp.status_code >= 400:
             raise LLMError(f"OpenAIProvider HTTP {resp.status_code}: {resp.text[:300]}")
 
@@ -112,6 +116,10 @@ class GeminiProvider(BaseLLMProvider):
 
         with httpx.Client(timeout=60.0) as client:
             resp = client.post(url, params={"key": self.api_key}, json=body)
+        if resp.status_code in (401, 403) or (resp.status_code >= 400 and "API_KEY_INVALID" in resp.text):
+            raise LLMAuthError(
+                f"GeminiProvider authentication failed (HTTP {resp.status_code}): check LLM_API_KEY / GEMINI_API_KEY."
+            )
         if resp.status_code >= 400:
             raise LLMError(f"GeminiProvider HTTP {resp.status_code}: {resp.text[:300]}")
 

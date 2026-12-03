@@ -9,6 +9,10 @@ class LLMError(Exception):
     """Base exception for LLM adapter failures."""
 
 
+class LLMAuthError(LLMError):
+    """Raised when the LLM provider rejects credentials (HTTP 401/403 or invalid key)."""
+
+
 class LLMValidationError(LLMError):
     """Raised when LLM output fails JSON or Pydantic schema validation after retries."""
 

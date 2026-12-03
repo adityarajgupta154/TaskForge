@@ -10,8 +10,12 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session
 
-from app.config import Settings
-from app.llm import FakeLLMClient
+from app.config import get_settings, Settings
+from app.db import build_engine, init_db
+from app.llm import FakeLLMClient, LLMClient
+from app.llm.base import LLMAuthError
+from app.llm.providers import OpenAIProvider
+from app.models import Repo
 from app.pipeline.agent_schemas import (
     AcceptanceCriterion,
     FeatureIdea,
@@ -433,3 +437,107 @@ def test_taskforge_cli_dry_run_and_e2e_smoke(tmp_path: Path, monkeypatch) -> Non
     )
     assert rc_resume == 0
     assert counter["n"] == prev_calls
+
+
+def test_cli_rejects_placeholder_api_key_fast(tmp_path: Path, monkeypatch, capsys) -> None:
+    """CLI rejects unfilled template placeholder keys immediately before cloning or hitting the API."""
+    monkeypatch.setenv("LLM_API_KEY", "your-api-key-here")
+    get_settings.cache_clear()
+    rc = cli_main(
+        [
+            "generate",
+            "--repo",
+            "click",
+            "--commit",
+            "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+            "--count",
+            "5",
+            "--seed",
+            "42",
+            "--out",
+            str(tmp_path / "out"),
+            "--provider",
+            "openai",
+            "--cache-dir",
+            str(tmp_path / "cache"),
+        ]
+    )
+    get_settings.cache_clear()
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "placeholder" in captured.err.lower()
+
+
+def test_orchestrator_aborts_immediately_on_llm_auth_error(tmp_path: Path, monkeypatch) -> None:
+    """HTTP 401/403 raises LLMAuthError and aborts generate_batch on attempt 1 instead of looping count+4 times."""
+    import httpx
+    from app.pipeline.analyzer import analyze_repository
+    from app.pipeline.orchestrator import PipelineOrchestrator
+    from app.sandbox.local_runner import LocalIsolatedSandboxRunner
+
+    repo_dir = tmp_path / "click"
+    sha = _init_mini_click_git_repo(repo_dir)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+
+    calls = {"count": 0}
+
+    class _MockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["count"] += 1
+            return httpx.Response(401, json={"error": {"message": "Incorrect API key provided"}})
+
+    monkeypatch.setattr(httpx, "Client", _MockClient)
+
+    engine = init_db(build_engine(f"sqlite:///{(tmp_path / 'auth.db').as_posix()}"))
+    repo_map = analyze_repository(repo_dir, repo_name="click", language="python", framework="pytest")
+    settings = Settings(llm_provider="openai", llm_api_key="sk-test-invalid", llm_model="gpt-4o-mini")
+
+    with Session(engine) as session:
+        repo_row = Repo(
+            id="repo-auth-test",
+            name="click",
+            source_type="github",
+            source_uri="https://github.com/pallets/click",
+            local_path=str(repo_dir),
+            base_commit=sha,
+            language="python",
+            framework="pytest",
+            test_command="pytest",
+            baseline_status="passed",
+            baseline_test_count=1,
+            baseline_output="1 passed",
+            repo_map_json=repo_map.model_dump_json(),
+            loc_count=repo_map.total_loc,
+        )
+        session.add(repo_row)
+        session.commit()
+        session.refresh(repo_row)
+
+        orch = PipelineOrchestrator(
+            session=session,
+            llm=LLMClient(OpenAIProvider(api_key="sk-test-invalid"), session, settings),
+            sandbox=LocalIsolatedSandboxRunner(),
+            settings=settings,
+        )
+        with pytest.raises(LLMAuthError):
+            orch.generate_batch(
+                repo_row,
+                count=3,
+                seed=42,
+                tasks_root=out_dir,
+                export_format="harbor",
+                run_soft_gates=False,
+            )
+
+    engine.dispose()
+    assert calls["count"] == 1

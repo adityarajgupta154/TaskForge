@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 
 from app.config import get_settings
 from app.db import build_engine, init_db
+from app.llm.base import LLMAuthError
 from app.llm.client import LLMClient, build_provider
 from app.logging_config import configure_logging
 from app.models import LLMCall, Repo, Task
@@ -38,6 +39,28 @@ from app.variation.dedup import build_similarity_matrix
 from app.variation.metrics import compute_diversity_score
 from app.variation.novelty import build_upstream_knowledge
 from app.variation.planner import CoveragePlanner
+
+
+_PLACEHOLDER_KEY_MARKERS = (
+    "your-api",
+    "your_api",
+    "your-openai",
+    "your-gemini",
+    "changeme",
+    "placeholder",
+    "replace-me",
+    "replace_with",
+    "insert_your",
+    "sk-your",
+)
+
+
+def _is_placeholder_api_key(api_key: str) -> bool:
+    """Return True if api_key looks like an unfilled .env.example template placeholder."""
+    normalized = api_key.strip().lower()
+    if not normalized:
+        return True
+    return any(marker in normalized for marker in _PLACEHOLDER_KEY_MARKERS)
 
 
 def _resolve_sandbox_runner(sandbox_mode: str) -> tuple[BaseSandboxRunner, str]:
@@ -184,13 +207,15 @@ def main(argv: list[str] | None = None) -> int:
 
     configure_logging(settings.log_level)
 
-    if not args.dry_run and settings.llm_provider.lower().strip() in ("openai", "gemini") and not settings.llm_api_key.strip():
-        print(
-            f"ERROR: LLM_API_KEY (or provider key env var) is not set for provider '{settings.llm_provider}'. "
-            "Export LLM_API_KEY in your environment or use '--provider fake' for offline tests.",
-            file=sys.stderr,
-        )
-        return 2
+    if not args.dry_run and settings.llm_provider.lower().strip() in ("openai", "gemini"):
+        if _is_placeholder_api_key(settings.llm_api_key):
+            print(
+                f"ERROR: LLM_API_KEY (or provider key env var) is missing or holds a placeholder value for provider "
+                f"'{settings.llm_provider}'. Export a valid LLM_API_KEY in your environment (or .env) or use "
+                "'--provider fake' for offline tests.",
+                file=sys.stderr,
+            )
+            return 2
 
     try:
         checkout = prepare_upstream_checkout(args.repo, args.commit, cache_root=args.cache_dir)
@@ -295,20 +320,25 @@ def main(argv: list[str] | None = None) -> int:
             sandbox=sandbox_runner,
             settings=settings,
         )
-        run, tasks = orchestrator.generate_batch(
-            repo_row,
-            count=args.count,
-            seed=args.seed,
-            categories=cat_pool,
-            flakiness_runs=args.flakiness_runs,
-            tasks_root=out_dir,
-            planner_mode="coverage",
-            deduplicate=True,
-            run_soft_gates=args.soft_gates,
-            export_format="harbor",
-            upstream_meta=upstream_meta,
-            resume=args.resume,
-        )
+        try:
+            run, tasks = orchestrator.generate_batch(
+                repo_row,
+                count=args.count,
+                seed=args.seed,
+                categories=cat_pool,
+                flakiness_runs=args.flakiness_runs,
+                tasks_root=out_dir,
+                planner_mode="coverage",
+                deduplicate=True,
+                run_soft_gates=args.soft_gates,
+                export_format="harbor",
+                upstream_meta=upstream_meta,
+                resume=args.resume,
+            )
+        except LLMAuthError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            engine.dispose()
+            return 2
         audit_count = _write_llm_audit_jsonl(session, run.id, out_dir / "llm_audit.jsonl")
         validated = [t for t in tasks if t.curation_status == "validated"]
         diversity_bundle = _export_batch_diversity_report(tasks)

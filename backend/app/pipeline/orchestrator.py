@@ -10,6 +10,7 @@ from typing import Any, Callable, Literal, Optional
 from sqlmodel import Session, select
 
 from app.config import Settings, get_settings
+from app.llm.base import LLMAuthError
 from app.llm.client import LLMClient
 from app.llm.prompts import render_template
 from app.logging_config import get_logger
@@ -331,6 +332,18 @@ class PipelineOrchestrator:
                                 (p_dir / "reference_solution.patch").read_text(encoding="utf-8"),
                             )
                         )
+            except LLMAuthError as exc:
+                logger.error("LLM authentication failed; aborting batch", extra={"run_id": run.id, "task_id": task.id})
+                task.pipeline_stage = "failed"
+                task.pipeline_state = "failed"
+                task.curation_status = "rejected"
+                task.rejection_reason = str(exc)[:500]
+                run.status = "failed"
+                run.finished_at = datetime.now(timezone.utc)
+                self.session.add(task)
+                self.session.add(run)
+                self.session.commit()
+                raise
             except Exception as exc:
                 logger.error("Task pipeline failed", extra={"task_id": task.id, "error": str(exc)})
                 task.pipeline_stage = "failed"
