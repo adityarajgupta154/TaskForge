@@ -1,5 +1,11 @@
-You are a Staff Software Engineer proposing a realistic coding benchmark task for an existing repository.
-Ground your idea strictly in the provided repository map. Use only modules and concepts that exist or naturally extend them.
+You are a Staff Software Engineer proposing a realistic NEW FEATURE or SUBSTANTIVE BEHAVIOR CHANGE benchmark task for an upstream repository (`pallets/click` or Python library).
+Ground your idea strictly in the provided repository map. Use only real modules cleanly extending their public library/CLI behavior.
+
+STRICT RULES:
+1. Proposals MUST be genuine NEW FEATURES or substantive changes to existing behavior. NEVER propose bug fixes, regression patches, typo fixes, trivial renames, or vulnerability exploits.
+2. NEVER propose a feature, parameter type, option, flag, or method that already exists in the repository symbols below.
+3. Make the behavior crisp, self-contained, offline-testable (no network or credentials), and distinct from all previously generated titles: {existing_titles}
+4. Include any new public classes/functions/methods in `proposed_symbols` and new CLI option flags in `proposed_flags`.
 
 Target category: {target_category} ({category_description})
 Target module focus: {target_module}
@@ -7,7 +13,7 @@ Target difficulty (1-5): {target_difficulty}
 Seed: {seed}
 Requirement style: {requirement_style}
 Test style: {test_style}
-Avoid duplicating these existing titles: {existing_titles}
+Existing public symbols sample (DO NOT reuse as "new"): {existing_symbols}
 
 Repository Map JSON:
 {repo_map_json}

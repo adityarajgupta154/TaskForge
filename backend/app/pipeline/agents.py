@@ -28,8 +28,20 @@ _SRC_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx")
 _JS_TEST_DECL_RE = re.compile(r"""\b(?:test|it)\(\s*["'`]([^"'`]+)["'`]\s*,""")
 
 
-def _load_relevant_files(repo_dir: Path, target_modules: list[str], max_chars: int = 12000) -> dict[str, str]:
-    """Read source files matching target modules (or core app files) up to a character cap."""
+def _smart_excerpt(text: str, budget: int) -> str:
+    """Keep full file when within budget, or head + tail slice with clear truncation markers."""
+    if len(text) <= budget:
+        return text
+    head_len = int(budget * 0.65)
+    tail_len = max(0, budget - head_len - 120)
+    return (
+        f"{text[:head_len]}\n\n# ... [TRUNCATED {len(text) - head_len - tail_len} CHARS — USE action='replace' WITH EXACT SEARCH SNIPPETS] ...\n\n"
+        f"{text[-tail_len:] if tail_len else ''}"
+    )
+
+
+def _load_relevant_files(repo_dir: Path, target_modules: list[str], max_chars: int = 24000) -> dict[str, str]:
+    """Read source files matching target modules cleanly up to a character cap."""
     selected: dict[str, str] = {}
     total = 0
     all_src: list[Path] = []
@@ -37,7 +49,7 @@ def _load_relevant_files(repo_dir: Path, target_modules: list[str], max_chars: i
         if not path.is_file() or path.suffix not in _SRC_EXTENSIONS:
             continue
         rel = path.relative_to(repo_dir).as_posix()
-        if rel.startswith(("tests/", "tests_hidden/")) or any(
+        if rel.startswith(("tests/", "tests_hidden/", "docs/", "examples/")) or any(
             seg in rel for seg in ("__pycache__", "node_modules", "/dist/", ".git/")
         ):
             continue
@@ -52,16 +64,24 @@ def _load_relevant_files(repo_dir: Path, target_modules: list[str], max_chars: i
             for mod in target_modules
         )
     ]
+    # Also include package __init__.py if present so exports are accurate
+    for init_path in all_src:
+        rel = init_path.relative_to(repo_dir).as_posix()
+        if rel.endswith("/__init__.py") and init_path not in candidates:
+            candidates.append(init_path)
+            break
     if not candidates:
         candidates = all_src[:6]
 
+    per_file_budget = max(8000, max_chars // max(1, min(len(candidates), 3)))
     for path in candidates:
         rel = path.relative_to(repo_dir).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
-        if total + len(text) > max_chars and selected:
+        excerpt = _smart_excerpt(text, per_file_budget)
+        if total + len(excerpt) > max_chars and selected:
             break
-        selected[rel] = text[:max_chars]
-        total += len(selected[rel])
+        selected[rel] = excerpt
+        total += len(excerpt)
     return selected
 
 
@@ -80,14 +100,14 @@ def _format_files_for_prompt(files: dict[str, str]) -> str:
 
 
 def render_requirements_md(spec: TaskSpec) -> str:
-    """Render structured TaskSpec into human-readable requirements.md."""
+    """Render structured TaskSpec into clean instruction/specification Markdown (zero solution/test leaks)."""
     lines = [
         f"# {spec.title}",
         "",
         "## Background",
         spec.background,
         "",
-        "## User Story",
+        "## Objective",
         spec.user_story,
         "",
         "## Functional Requirements",
@@ -95,7 +115,7 @@ def render_requirements_md(spec: TaskSpec) -> str:
     for idx, req in enumerate(spec.functional_requirements, start=1):
         lines.append(f"{idx}. {req}")
 
-    lines.extend(["", "## Pinned Interfaces"])
+    lines.extend(["", "## Public Interfaces"])
     for iface in spec.pinned_interfaces:
         err = f" | Errors: {iface.error_behavior}" if iface.error_behavior else ""
         lines.append(f"- **[{iface.kind}] `{iface.identifier}`**: `{iface.signature_or_contract}`{err}")
@@ -239,6 +259,7 @@ class IdeationAgent:
             requirement_style=data.requirement_style,
             test_style=data.test_style,
             existing_titles=json.dumps(data.existing_titles),
+            existing_symbols=json.dumps(data.existing_symbols[:80]),
             repo_map_json=json.dumps(trimmed_map, indent=2),
         )
         return self.llm.complete_json(
@@ -249,6 +270,7 @@ class IdeationAgent:
             run_id=run_id,
             task_id=task_id,
             stage="ideation",
+            seed=data.seed,
         )
 
 
@@ -265,6 +287,7 @@ class SpecWriterAgent:
         run_id: str | None = None,
         task_id: str | None = None,
         model: str | None = None,
+        seed: int | None = None,
     ) -> TaskSpec:
         trimmed_map, _, _ = trim_repo_map_to_budget(
             data.repo_map,
@@ -285,6 +308,7 @@ class SpecWriterAgent:
             run_id=run_id,
             task_id=task_id,
             stage="spec_writer",
+            seed=seed,
         )
 
 
@@ -316,6 +340,16 @@ def build_patch_from_edits(repo_dir: Path, edits: SolverFileEdits) -> tuple[str,
                 raise ValueError(f"Unsafe solver edit path: {edit.path}")
             if edit.action == "delete":
                 target.unlink(missing_ok=True)
+            elif edit.action == "replace":
+                if not target.is_file():
+                    raise ValueError(f"Cannot apply replace edit to non-existent file: {rel_clean}")
+                existing_txt = target.read_text(encoding="utf-8").replace("\r\n", "\n")
+                needle = edit.search.replace("\r\n", "\n")
+                repl = edit.replace.replace("\r\n", "\n")
+                if not needle or needle not in existing_txt:
+                    raise ValueError(f"Search block not found in {rel_clean} for replace edit.")
+                updated_txt = existing_txt.replace(needle, repl, 1)
+                target.write_bytes(updated_txt.encode("utf-8"))
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 normalized = edit.content.replace("\r\n", "\n")
@@ -373,6 +407,7 @@ class ReferenceSolverAgent:
         run_id: str | None = None,
         task_id: str | None = None,
         model: str | None = None,
+        seed: int | None = None,
     ) -> tuple[str, int, int]:
         trimmed_map, _, _ = trim_repo_map_to_budget(repo_map, max_tokens=2200, priority_modules=target_modules)
         relevant = _load_relevant_files(repo_dir, target_modules)
@@ -397,9 +432,14 @@ class ReferenceSolverAgent:
                 run_id=run_id,
                 task_id=task_id,
                 stage="reference_solver",
+                seed=seed,
                 use_cache=(iteration == 0 and not repair_feedback),
             )
-            last_patch, files_touched, lines_changed = build_patch_from_edits(repo_dir, edits)
+            try:
+                last_patch, files_touched, lines_changed = build_patch_from_edits(repo_dir, edits)
+            except ValueError as exc:
+                current_feedback = f"Edit application failed: {exc}. Use exact search text from the file and retry."
+                continue
             if not last_patch.strip():
                 current_feedback = "Previous edits produced an empty git diff. Modify or add files to implement the spec."
                 continue
@@ -407,7 +447,8 @@ class ReferenceSolverAgent:
             if is_js_ts_language(language):
                 existing_test_cmd = 'git apply reference_solution.patch && npx jest --runInBand --testMatch "**/tests/**/*.test.[jt]s"'
             else:
-                existing_test_cmd = f"git apply reference_solution.patch && {test_command} -o cache_dir=/tmp/pytest_cache tests"
+                src_prefix = "PYTHONPATH=src " if (repo_dir / "src").is_dir() else ""
+                existing_test_cmd = f"git apply reference_solution.patch && {src_prefix}{test_command} -o cache_dir=/tmp/pytest_cache tests"
 
             res = self.sandbox.run(
                 repo_dir,
@@ -444,6 +485,7 @@ class TestWriterAgent:
         run_id: str | None = None,
         task_id: str | None = None,
         model: str | None = None,
+        seed: int | None = None,
     ) -> GeneratedTestSuite:
         trimmed_map, _, _ = trim_repo_map_to_budget(repo_map, max_tokens=2000, priority_modules=target_modules)
         prompt = render_template(
@@ -462,5 +504,6 @@ class TestWriterAgent:
             run_id=run_id,
             task_id=task_id,
             stage="test_writer",
+            seed=seed,
             use_cache=(not repair_feedback),
         )

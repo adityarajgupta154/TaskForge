@@ -4,6 +4,7 @@ import hashlib
 import json
 import random
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from app.pipeline.taxonomy import FEATURE_TAXONOMY, REQUIREMENT_STYLES, TEST_STYLES
@@ -26,10 +27,20 @@ def extract_candidate_modules(repo_map: dict[str, Any]) -> list[str]:
     modules = []
     for mod in repo_map.get("modules", []):
         path = str(mod.get("path") or mod.get("module") or "")
-        if not path or path.startswith("tests/") or path.endswith("__init__.py"):
+        if (
+            not path
+            or path.startswith(("tests/", "docs/", "examples/"))
+            or path.endswith(("__init__.py", "setup.py", "conftest.py"))
+        ):
             continue
         modules.append(path)
-    return sorted(set(modules)) or ["app/main.py"]
+    src_modules = [
+        m
+        for m in modules
+        if m.startswith(("src/", "app/")) and not Path(m).name.startswith("_")
+    ]
+    chosen = src_modules or [m for m in modules if not Path(m).name.startswith("_")] or modules
+    return sorted(set(chosen)) or ["src/click/core.py"]
 
 
 def plan_from_seed(

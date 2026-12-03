@@ -84,7 +84,7 @@ def _seed_arena_tasks(session: Session, tmp_path: Path, count: int = 5) -> tuple
         repo_map_json=rmap,
     )
     session.add(repo)
-    categories = ["new_feature", "bug_fix", "validation_error_handling", "api_extension", "security"]
+    categories = ["parameter_type", "option_command_behavior", "validation_callback", "api_extension", "security_hardening"]
     created: list[Task] = []
     for idx in range(count):
         tid = f"arena-task-{idx + 1}"

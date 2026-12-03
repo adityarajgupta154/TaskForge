@@ -127,6 +127,45 @@ class Validator:
             IsolationGate(),
         ]
 
+    def validate_context(
+        self,
+        ctx: TaskContext,
+        *,
+        task_id: str,
+        flakiness_runs: int | None = None,
+    ) -> ValidationReport:
+        """Run validation gates against an in-memory TaskContext without modifying task_dir files."""
+        runs = flakiness_runs if flakiness_runs is not None else ctx.flakiness_runs
+        start_ts = time.monotonic()
+        outcomes: list[GateOutcome] = []
+        failed_gate: str | None = None
+
+        for idx, gate in enumerate(self.gates):
+            outcome = gate.run(self.runner, ctx)
+            outcomes.append(outcome)
+            if not outcome.passed:
+                failed_gate = gate.gate_code
+                for skipped in self.gates[idx + 1 :]:
+                    outcomes.append(
+                        GateOutcome(
+                            gate_code=skipped.gate_code,
+                            gate_type=skipped.gate_type,
+                            passed=False,
+                            reason=f"Skipped after {failed_gate} failure.",
+                        )
+                    )
+                break
+
+        return ValidationReport(
+            task_id=task_id,
+            passed=failed_gate is None,
+            failed_gate=failed_gate,
+            duration_sec=round(time.monotonic() - start_ts, 3),
+            flakiness_runs=runs,
+            validated_at=datetime.now(timezone.utc).isoformat(),
+            gates=outcomes,
+        )
+
     def validate_task_dir(
         self,
         task_dir: Path,
@@ -165,36 +204,8 @@ class Validator:
             sandbox_config=cfg,
             language=language,
         )
-
-        start_ts = time.monotonic()
-        outcomes: list[GateOutcome] = []
-        failed_gate: str | None = None
-
-        for idx, gate in enumerate(self.gates):
-            outcome = gate.run(self.runner, ctx)
-            outcomes.append(outcome)
-            if not outcome.passed:
-                failed_gate = gate.gate_code
-                for skipped in self.gates[idx + 1 :]:
-                    outcomes.append(
-                        GateOutcome(
-                            gate_code=skipped.gate_code,
-                            gate_type=skipped.gate_type,
-                            passed=False,
-                            reason=f"Skipped after {failed_gate} failure.",
-                        )
-                    )
-                break
-
-        report = ValidationReport(
-            task_id=task_id,
-            passed=failed_gate is None,
-            failed_gate=failed_gate,
-            duration_sec=round(time.monotonic() - start_ts, 3),
-            flakiness_runs=flakiness_runs,
-            validated_at=datetime.now(timezone.utc).isoformat(),
-            gates=outcomes,
-        )
+        report = self.validate_context(ctx, task_id=task_id, flakiness_runs=flakiness_runs)
+        outcomes = report.gates
 
         (task_dir / "validation_report.json").write_text(
             report.model_dump_json(indent=2) + "\n",

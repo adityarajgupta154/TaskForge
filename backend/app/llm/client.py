@@ -95,16 +95,34 @@ class LLMClient:
         task_id: str | None,
         stage: str,
         model: str,
+        seed: int | None = None,
         prompt_hash: str,
         prompt: str,
         result: LLMResult | None,
         success: bool,
         error_message: str = "",
     ) -> None:
-        """Persist an LLMCall audit row and update Run spend on non-cached calls."""
+        """Persist an LLMCall audit row (including model, prompt_hash, seed) and update Run spend."""
         cost = 0.0 if (result is None or result.cache_hit) else result.cost_usd
         in_tok = result.input_tokens if result else 0
         out_tok = result.output_tokens if result else 0
+
+        if seed is None and run_id is not None:
+            run_row = self.session.get(Run, run_id)
+            if run_row is not None:
+                seed = run_row.seed
+
+        logger.info(
+            "LLM call recorded",
+            extra={
+                "model": model,
+                "prompt_hash": prompt_hash,
+                "seed": seed,
+                "stage": stage,
+                "cache_hit": bool(result and result.cache_hit),
+                "success": success,
+            },
+        )
 
         entry = LLMCall(
             run_id=run_id,
@@ -112,6 +130,7 @@ class LLMClient:
             stage=stage,
             provider=self.provider.provider_name,
             model=model,
+            seed=seed,
             prompt_hash=prompt_hash,
             prompt_preview=prompt[:240],
             response_text=(result.content if result else "")[:4000],
@@ -144,6 +163,7 @@ class LLMClient:
         run_id: str | None = None,
         task_id: str | None = None,
         stage: str = "general",
+        seed: int | None = None,
         use_cache: bool = True,
         max_retries: int = 2,
     ) -> T:
@@ -179,6 +199,7 @@ class LLMClient:
                     task_id=task_id,
                     stage=stage,
                     model=target_model,
+                    seed=seed,
                     prompt_hash=prompt_hash,
                     prompt=prompt,
                     result=hit_result,
@@ -205,6 +226,7 @@ class LLMClient:
                     task_id=task_id,
                     stage=stage,
                     model=result.model or target_model,
+                    seed=seed,
                     prompt_hash=prompt_hash,
                     prompt=prompt,
                     result=result,
@@ -236,6 +258,7 @@ class LLMClient:
                     task_id=task_id,
                     stage=stage,
                     model=result.model or target_model,
+                    seed=seed,
                     prompt_hash=prompt_hash,
                     prompt=prompt,
                     result=result,

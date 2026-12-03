@@ -103,7 +103,7 @@ def test_demo_load_tasks_analytics_and_exports(session: Session, tmp_path: Path,
             assert len(all_tasks) == 21
             assert all(t["is_demo"] is True for t in all_tasks)
 
-            filtered = client.get("/tasks", params={"category": "bug_fix", "q": "Decimal"}).json()
+            filtered = client.get("/tasks", params={"category": "validation_callback", "q": "rounding"}).json()
             assert len(filtered) == 1
             tid = filtered[0]["id"]
 

@@ -12,7 +12,7 @@ from app.pipeline.taxonomy import FEATURE_TAXONOMY
 
 _DEMO_SPECS: list[tuple[str, str, str, int, str, str, float, float]] = [
     ("demo-shop-01", "shop-api", "Add promotional discount code application and checkout persistence", "new_feature", 3, "app/services/pricing.py", 88.0, 94.0),
-    ("demo-shop-02", "shop-api", "Fix half-up Decimal rounding precision in sales tax calculation", "bug_fix", 2, "app/services/pricing.py", 92.0, 96.0),
+    ("demo-shop-02", "shop-api", "Add currency rounding precision configuration to pricing helper", "validation_callback", 2, "app/services/pricing.py", 92.0, 96.0),
     ("demo-shop-03", "shop-api", "Reject negative and zero cart quantities and negative product prices", "validation_error_handling", 2, "app/services/cart_service.py", 85.0, 95.0),
     ("demo-shop-04", "shop-api", "Make multi-item checkout stock decrement atomic on insufficient inventory", "concurrency_idempotency", 4, "app/services/order_service.py", 80.0, 91.0),
     ("demo-shop-05", "shop-api", "Introduce tiered free-shipping thresholds by user tier and order weight", "business_rule_change", 3, "app/services/pricing.py", 78.0, 92.0),
@@ -26,10 +26,10 @@ _DEMO_SPECS: list[tuple[str, str, str, int, str, str, float, float]] = [
     ("demo-task-13", "taskboard", "Support recurring task due-date schedules on project boards", "new_feature", 3, "app/services/task_service.py", 83.0, 92.0),
     ("demo-task-14", "taskboard", "Validate cyclic dependency rejection when linking subtasks", "validation_error_handling", 4, "app/services/task_service.py", 87.0, 95.0),
     ("demo-task-15", "taskboard", "Add bulk status transition endpoint with partial-error summary", "api_extension", 2, "app/routers/tasks.py", 77.0, 91.0),
-    ("demo-task-16", "taskboard", "Fix strict overdue due-date comparison excluding tasks due today", "bug_fix", 2, "app/services/task_service.py", 89.0, 94.0),
+    ("demo-task-16", "taskboard", "Add strict inclusive/exclusive due-date comparison option on filters", "option_command_behavior", 2, "app/services/task_service.py", 89.0, 94.0),
     ("demo-inv-17", "inventory-service", "Reject same-warehouse transfers and enforce positive integer deltas", "validation_error_handling", 2, "src/services/inventoryService.ts", 86.0, 93.0),
     ("demo-inv-18", "inventory-service", "Add reservation expiration TTL and automatic expired-hold release", "new_feature", 4, "src/services/inventoryService.ts", 84.0, 91.0),
-    ("demo-inv-19", "inventory-service", "Use exact integer-cents arithmetic in warehouse valuation totals", "bug_fix", 3, "src/services/inventoryService.ts", 91.0, 95.0),
+    ("demo-inv-19", "inventory-service", "Support exact integer-cents formatting mode in valuation summaries", "help_formatting", 3, "src/services/inventoryService.ts", 91.0, 95.0),
     ("demo-inv-20", "inventory-service", "Add paginated SKU stock-movement ledger endpoint GET /transfers", "api_extension", 3, "src/routes/items.ts", 80.0, 92.0),
     ("demo-task-21", "taskboard", "Rejected draft: ambiguous webhook retry backoff without status codes", "integration", 5, "app/services/hooks.py", 45.0, 62.0),
 ]

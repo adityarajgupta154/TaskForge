@@ -12,9 +12,10 @@ class IdeationInput(BaseModel):
     target_category: str
     target_module: str = ""
     target_difficulty: int = 3
-    requirement_style: str = "user_story"
-    test_style: str = "api"
+    requirement_style: str = "feature_spec"
+    test_style: str = "cli_runner"
     existing_titles: list[str] = Field(default_factory=list)
+    existing_symbols: list[str] = Field(default_factory=list)
 
 
 class FeatureIdea(BaseModel):
@@ -26,8 +27,10 @@ class FeatureIdea(BaseModel):
     estimated_difficulty: int = Field(ge=1, le=5)
     rationale: str
     summary: str
-    requirement_style: str = "user_story"
-    test_style: str = "api"
+    requirement_style: str = "feature_spec"
+    test_style: str = "cli_runner"
+    proposed_symbols: list[str] = Field(default_factory=list)
+    proposed_flags: list[str] = Field(default_factory=list)
 
 
 class AcceptanceCriterion(BaseModel):
@@ -40,9 +43,9 @@ class AcceptanceCriterion(BaseModel):
 
 
 class PinnedInterface(BaseModel):
-    """Explicit API route, schema, or function signature pinned in the spec."""
+    """Explicit public symbol, CLI option, parameter type, or API signature pinned in the spec."""
 
-    kind: Literal["route", "function", "schema"]
+    kind: Literal["function", "class", "cli_option", "parameter_type", "route", "schema"]
     identifier: str
     signature_or_contract: str
     error_behavior: str = ""
@@ -74,8 +77,10 @@ class FileEdit(BaseModel):
     """Single file modification emitted by ReferenceSolverAgent."""
 
     path: str
-    action: Literal["write", "delete"] = "write"
+    action: Literal["write", "replace", "delete"] = "write"
     content: str = ""
+    search: str = ""
+    replace: str = ""
 
 
 class SolverFileEdits(BaseModel):

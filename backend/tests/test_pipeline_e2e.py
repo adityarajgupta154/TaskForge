@@ -102,8 +102,9 @@ class _PipelineSandboxRunner(BaseSandboxRunner):
 
 
 def test_taxonomy_and_difficulty_rubric() -> None:
-    """Feature taxonomy contains all 11 PRD categories and rubric bounds 1..5."""
-    assert len(FEATURE_TAXONOMY) == 11
+    """Feature taxonomy contains all 8 non-bug-fix categories and rubric bounds 1..5."""
+    assert len(FEATURE_TAXONOMY) == 8
+    assert all(c.id != "bug_fix" for c in FEATURE_TAXONOMY)
     easy = compute_difficulty(lines_changed=10, files_touched=1, distinct_modules=1, new_abstraction=False, edge_cases_count=1)
     hard = compute_difficulty(lines_changed=160, files_touched=6, distinct_modules=3, new_abstraction=True, edge_cases_count=5)
     assert easy == 1

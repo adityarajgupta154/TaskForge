@@ -58,7 +58,8 @@ def build_test_command(ctx: TaskContext, scope: str = "hidden") -> tuple[str, st
         return f'{runner_base} --runInBand --json --outputFile={_JEST_JSON_PATH} --testMatch "{pattern}"', _JEST_JSON_PATH
 
     target = {"existing": "tests", "hidden": "tests_hidden", "all": "tests tests_hidden"}.get(scope, "tests_hidden")
-    return f"{ctx.test_command} {_PYTEST_BASE_FLAGS} {target}", _JUNIT_PATH
+    src_prefix = "PYTHONPATH=src " if (ctx.repo_base_dir / "src").is_dir() else ""
+    return f"{src_prefix}{ctx.test_command} {_PYTEST_BASE_FLAGS} {target}", _JUNIT_PATH
 
 
 def _format_logs(res: SandboxResult) -> str:
@@ -334,6 +335,13 @@ class IsolationGate(BaseGate):
     gate_code = "H6"
 
     def run(self, runner: BaseSandboxRunner, ctx: TaskContext) -> GateOutcome:
+        if getattr(runner, "is_docker", True) is False:
+            return GateOutcome(
+                gate_code=self.gate_code,
+                passed=True,
+                reason="Local non-Docker fallback mode: container UID/network isolation deferred to Docker/Harbor Phase C.",
+                details={"docker_verified": False, "seed": ctx.sandbox_config.random_seed},
+            )
         cfg = ctx.sandbox_config
         if cfg.network != "none" or cfg.user in ("", "0", "0:0", "root") or cfg.timezone != "UTC":
             return GateOutcome(

@@ -1,4 +1,4 @@
-"""CLI entrypoint: python -m app.pipeline generate --repo shop-api --count 3 --seed 42."""
+"""Legacy CLI compatibility entrypoint (canonical Track 1 CLI is `python -m taskforge`)."""
 
 import argparse
 import sys

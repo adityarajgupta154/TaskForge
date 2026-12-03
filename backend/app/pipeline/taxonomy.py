@@ -1,4 +1,4 @@
-"""Feature taxonomy (PRD Section 6) and computed difficulty rubric."""
+"""Feature taxonomy aligned to Track 1 Official Spec (new features & behavior changes only)."""
 
 from dataclasses import dataclass
 
@@ -13,23 +13,61 @@ class TaxonomyCategory:
     example: str
 
 
+# Strictly non-bug-fix feature and behavior-change categories per Official Spec.
 FEATURE_TAXONOMY: list[TaxonomyCategory] = [
-    TaxonomyCategory("new_feature", "New feature (additive)", "Add a cohesive user-facing capability.", "Discount codes or wishlist"),
-    TaxonomyCategory("business_rule_change", "Business-rule change", "Modify pricing, threshold, or eligibility rules.", "Tiered shipping thresholds"),
-    TaxonomyCategory("validation_error_handling", "Validation and error handling", "Enforce strict input bounds and clean HTTP error responses.", "Reject negative quantities"),
-    TaxonomyCategory("refactor_behavior_preserved", "Refactor with behavior preserved", "Restructure internal code while keeping API contracts intact.", "Extract pricing strategy"),
-    TaxonomyCategory("bug_fix", "Bug fix from a seeded bug", "Fix an existing defect in calculation, validation, or state handling.", "Fix tax rounding precision"),
-    TaxonomyCategory("api_extension", "API extension", "Extend endpoints with filtering, sorting, pagination, or bulk ops.", "Filter and paginate orders"),
-    TaxonomyCategory("data_persistence", "Data and persistence", "Add model fields, metadata, or soft-delete lifecycle.", "Soft delete products"),
-    TaxonomyCategory("performance", "Performance", "Optimize repeated lookups or add deterministic caching.", "Cache catalog queries"),
-    TaxonomyCategory("security", "Security", "Add rate limiting, input sanitization, or access checks.", "Rate-limit checkout calls"),
-    TaxonomyCategory("concurrency_idempotency", "Concurrency and idempotency", "Ensure idempotent mutations and safe concurrent updates.", "Idempotent order checkout"),
-    TaxonomyCategory("integration", "Integration", "Add pluggable provider/webhook interface with deterministic fake.", "Order webhook notifier"),
+    TaxonomyCategory(
+        "parameter_type",
+        "New parameter type",
+        "Add a new ParamType subclass or extend type parsing/conversion rules.",
+        "Add a DurationParamType or KeyValueParamType supporting typed CLI parsing",
+    ),
+    TaxonomyCategory(
+        "option_command_behavior",
+        "Option or command behavior",
+        "Add a new option flag, command/group option behavior, or execution rule.",
+        "Support mutually exclusive option groups or conditional option prompts",
+    ),
+    TaxonomyCategory(
+        "help_formatting",
+        "Help & usage formatting",
+        "Extend HelpFormatter, usage rendering, option grouping, or suggestion output.",
+        "Support categorized option sections and structured JSON/compact help formatting",
+    ),
+    TaxonomyCategory(
+        "shell_completion",
+        "Shell completion behavior",
+        "Extend CompletionItem metadata, completion script generation, or filtering.",
+        "Support dynamic completion sorting, group headers, or zsh/fish descriptions",
+    ),
+    TaxonomyCategory(
+        "validation_callback",
+        "Validation & callback behavior",
+        "Add eager/deferred validation hooks, constraint checks, or callback contracts.",
+        "Support cross-parameter validation callbacks or bounded repeat count checks",
+    ),
+    TaxonomyCategory(
+        "env_config",
+        "Config & envvar handling",
+        "Extend envvar precedence, auto_envvar_prefix, default_map resolution, or Context settings.",
+        "Support structured delimiter-split envvar overrides or nested default_map key lookup",
+    ),
+    TaxonomyCategory(
+        "api_extension",
+        "Public API extension",
+        "Extend Context, Command, Group, decorators, or CliRunner programmatic APIs.",
+        "Add Context resource lifecycle hooks or structured CliRunner invocation tracing",
+    ),
+    TaxonomyCategory(
+        "security_hardening",
+        "Security-hardening feature",
+        "Add safe secret/redaction controls, size bounds, or path containment checks (never exploits).",
+        "Support bounded File/Path traversal confinement or auto-masked secret env echoes",
+    ),
 ]
 
 TAXONOMY_BY_ID: dict[str, TaxonomyCategory] = {c.id: c for c in FEATURE_TAXONOMY}
-REQUIREMENT_STYLES: list[str] = ["user_story", "technical_ticket", "bug_report"]
-TEST_STYLES: list[str] = ["unit", "integration", "api"]
+REQUIREMENT_STYLES: list[str] = ["feature_spec", "technical_rfc", "user_story"]
+TEST_STYLES: list[str] = ["unit", "cli_runner", "integration"]
 
 
 def compute_difficulty(

@@ -402,11 +402,12 @@ def run_s2_coverage(
             pct,
         )
 
+    cov_target = "src" if (ctx.repo_base_dir / "src").is_dir() else "app"
     res = runner.run(
         ctx.repo_base_dir,
         (
             f"git apply reference_solution.patch && {ctx.test_command} "
-            "-o cache_dir=/tmp/pytest_cache --cov=app --cov-report=json:/tmp/coverage.json tests_hidden"
+            f"-o cache_dir=/tmp/pytest_cache --cov={cov_target} --cov-report=json:/tmp/coverage.json tests_hidden"
         ),
         config=ctx.sandbox_config,
         extra_files=extra,
@@ -465,14 +466,29 @@ def run_s2_coverage(
     )
 
 
+_LEAK_META_MARKERS = (
+    "tests_hidden",
+    "fail_to_pass",
+    "pass_to_pass",
+    "base_commit",
+    "upstream commit",
+    "hidden test",
+)
+
+
 def run_s5_antileak(
     requirements_md: str,
     patch_text: str,
     hidden_tests: dict[str, bytes],
 ) -> GateOutcome:
-    """S5: Ensure requirements.md does not leak implementation bodies or hidden test assertions."""
+    """S5: Ensure instruction/requirements.md does not leak code, tests, hidden-test refs, or upstream hints."""
     req_norm = "\n".join(line.strip() for line in requirements_md.splitlines())
+    req_low = req_norm.lower()
     leaks: list[str] = []
+
+    for marker in _LEAK_META_MARKERS:
+        if marker in req_low:
+            leaks.append(f"forbidden_ref:{marker}")
 
     for raw_line in patch_text.splitlines():
         if not raw_line.startswith("+") or raw_line.startswith("+++"):

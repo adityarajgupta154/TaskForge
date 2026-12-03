@@ -55,20 +55,39 @@ cp .env.example .env
 # Set LLM_PROVIDER (openai, gemini, or fake) and LLM_API_KEY in .env
 ```
 
-### 2. One-Command Demo (Windows PowerShell & Docker)
-**Windows PowerShell:**
-```powershell
-.\start.ps1
-```
-Uses Docker Compose when Docker Desktop is running, or automatically launches local FastAPI + Next.js dev servers and opens `http://127.0.0.1:3000`.
+### 2. Official Harbor Coding Task Factory CLI (One-Command Run)
 
-**Linux/macOS with Docker:**
+Run the end-to-end Harbor `0.25.x` pipeline against the pinned upstream **`pallets/click`** release commit (`8.5.1`, commit `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`):
+
 ```bash
-make demo
+cd backend
+# Requires LLM_API_KEY (or OPENAI_API_KEY / GEMINI_API_KEY) in environment or .env
+python -m taskforge generate \
+  --repo click \
+  --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 \
+  --count 5 \
+  --seed 42 \
+  --out ../output
 ```
-`make demo` ensures `.env` exists, builds the sandbox images (`taskforge-sandbox-py:3.11` and `taskforge-sandbox-node:20`), starts `backend`, `worker`, and `frontend` via `docker compose up --build -d`, and opens `http://localhost:3000`.
 
-### 3. Local Development Setup
+Useful CLI options:
+- `--dry-run`: verifies pristine upstream checkout, builds & runs baseline `pytest` suite, indexes symbols/docs/CHANGES, and outputs a deterministic 5-task variation plan without calling live LLM generation.
+- `--resume`: skips already generated complete Harbor task directories under `--out` and completes remaining tasks up to `--count`.
+- `--sandbox docker|local|auto`: enforces Docker (`docker`) or isolated subprocess fallback (`local`) or auto-detects (`auto`).
+
+### 3. Standardized Linux Container Execution (Judges Environment)
+
+```bash
+docker build -t taskforge .
+docker run --rm \
+  -e LLM_PROVIDER=openai \
+  -e LLM_API_KEY="$LLM_API_KEY" \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$(pwd)/output:/output" \
+  taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out /output
+```
+
+### 4. Local UI & Development Setup (Optional Dashboard)
 **Backend:**
 ```bash
 cd backend

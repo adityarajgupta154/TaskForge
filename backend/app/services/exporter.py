@@ -67,9 +67,13 @@ def build_jsonl_export(session: Session, tasks: list[Task]) -> str:
         patch_text = ""
         test_patch_parts: list[str] = []
         if pkg and pkg.is_dir():
-            if (pkg / "requirements.md").is_file():
+            if (pkg / "instruction.md").is_file():
+                req_text = (pkg / "instruction.md").read_text(encoding="utf-8")
+            elif (pkg / "requirements.md").is_file():
                 req_text = (pkg / "requirements.md").read_text(encoding="utf-8")
-            if (pkg / "reference_solution.patch").is_file():
+            if (pkg / "solution" / "solution.patch").is_file():
+                patch_text = (pkg / "solution" / "solution.patch").read_text(encoding="utf-8")
+            elif (pkg / "reference_solution.patch").is_file():
                 patch_text = (pkg / "reference_solution.patch").read_text(encoding="utf-8")
             tests_dir = pkg / "tests"
             if tests_dir.is_dir():
@@ -149,8 +153,18 @@ def generate_evidence_pack_markdown(session: Session) -> str:
     div_tasks: list[dict[str, Any]] = []
     for t in validated:
         pkg = Path(t.package_dir) if t.package_dir else None
-        req = (pkg / "requirements.md").read_text(encoding="utf-8") if pkg and (pkg / "requirements.md").is_file() else t.title
-        patch = (pkg / "reference_solution.patch").read_text(encoding="utf-8") if pkg and (pkg / "reference_solution.patch").is_file() else ""
+        if pkg and (pkg / "instruction.md").is_file():
+            req = (pkg / "instruction.md").read_text(encoding="utf-8")
+        elif pkg and (pkg / "requirements.md").is_file():
+            req = (pkg / "requirements.md").read_text(encoding="utf-8")
+        else:
+            req = t.title
+        if pkg and (pkg / "solution" / "solution.patch").is_file():
+            patch = (pkg / "solution" / "solution.patch").read_text(encoding="utf-8")
+        elif pkg and (pkg / "reference_solution.patch").is_file():
+            patch = (pkg / "reference_solution.patch").read_text(encoding="utf-8")
+        else:
+            patch = ""
         tags = {}
         if pkg and (pkg / "task.json").is_file():
             try:

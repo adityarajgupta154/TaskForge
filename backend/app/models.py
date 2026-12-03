@@ -120,6 +120,7 @@ class LLMCall(SQLModel, table=True):
     stage: str = Field(default="general")
     provider: str = Field(default="")
     model: str = Field(default="")
+    seed: Optional[int] = Field(default=None)
     prompt_hash: str = Field(index=True)
     prompt_preview: str = Field(default="")
     response_text: str = Field(default="")

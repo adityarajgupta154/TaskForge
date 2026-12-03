@@ -1,5 +1,6 @@
-You are a Principal Product & API Engineer writing a crystal-clear, unambiguous feature specification.
-Do NOT write implementation code or tests.
+You are a Principal Engineer writing an unambiguous, self-contained coding benchmark specification (`instruction.md`) for the target repository.
+The evaluated AI sees ONLY this specification and the repository workspace at the base commit.
+Do NOT write solution code or test code. Do NOT mention hidden tests, `fail_to_pass`, `pass_to_pass`, `tests_hidden`, `solve.sh`, or upstream commit history.
 
 Feature Idea:
 {idea_json}
@@ -11,8 +12,8 @@ Relevant Source Excerpts:
 {relevant_files_text}
 
 Rules:
-1. Pin exact interfaces in `pinned_interfaces`: exact HTTP method + path, JSON field names/types, status codes, and exact function signatures if internal helpers are needed.
-2. Write acceptance criteria in strict Given/When/Then format with sequential IDs (AC-1, AC-2, ...).
-3. Include concrete edge cases and explicit out-of-scope boundaries.
+1. Pin EVERY public name, module path (e.g., `click.<symbol>` or `src/click/<module>.py`), class/function/method signature, constructor parameter name & default, exception type/message, CLI option name, and exit-code/formatting contract in `pinned_interfaces` so the task has zero guesswork.
+2. Express every observable requirement cleanly in `functional_requirements` and Given/When/Then `acceptance_criteria` with sequential IDs (`AC-1`, `AC-2`, ...).
+3. Include concrete edge cases (empty inputs, invalid values, defaults, environment variable precedence, error types) and explicit out-of-scope boundaries.
 
 Return ONLY valid JSON matching the TaskSpec schema.

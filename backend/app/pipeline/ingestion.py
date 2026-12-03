@@ -70,6 +70,8 @@ def detect_stack(repo_dir: Path) -> tuple[str, str, str]:
         framework = "flask"
     elif "django" in combined_reqs:
         framework = "django"
+    elif 'name = "click"' in combined_reqs or "pallets/click" in combined_reqs:
+        framework = "click-cli"
 
     test_cmd = "pytest"
     if (repo_dir / "manage.py").exists() and "pytest" not in combined_reqs:
@@ -81,7 +83,7 @@ def _read_git_commit(repo_dir: Path) -> str:
     if not (repo_dir / ".git").exists():
         return "workspace"
     proc = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"],
+        ["git", "rev-parse", "HEAD"],
         cwd=repo_dir,
         capture_output=True,
         text=True,
@@ -135,10 +137,10 @@ def _materialize_source(
         if not payload.source_uri.startswith(("https://", "http://", "git@")):
             raise IngestionError("GitHub source_uri must be a valid git URL.")
         proc = subprocess.run(
-            ["git", "clone", "--depth", "1", payload.source_uri, str(dest_dir)],
+            ["git", "clone", payload.source_uri, str(dest_dir)],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
         )
         if proc.returncode != 0:
             raise IngestionError(f"git clone failed: {proc.stderr.strip()}")
@@ -164,9 +166,10 @@ def _run_baseline_in_sandbox(
     cov_by_file: dict[str, float] = {}
     is_js = language in ("javascript", "typescript", "js", "ts")
     if language == "python" and test_command.startswith("pytest"):
+        cov_target = "src" if (repo_dir / "src").is_dir() else "app"
         cmd = (
             f"{test_command} -o cache_dir=/tmp/pytest_cache "
-            "--junitxml=/tmp/junit.xml --cov=app --cov-report=json:/tmp/coverage.json"
+            f"--junitxml=/tmp/junit.xml --cov={cov_target} --cov-report=json:/tmp/coverage.json"
         )
         collect = ["/tmp/junit.xml", "/tmp/coverage.json"]
     elif is_js:
