@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
+    patch \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir \
@@ -16,6 +17,8 @@ RUN pip install --no-cache-dir \
     httpx==0.28.1 \
     pytest==8.3.4 \
     pytest-cov==6.0.0 \
+    flit_core==3.12.0 \
+    tomli-w==1.2.0 \
     mutmut==3.2.2
 
 RUN useradd -m -u 10001 -s /bin/sh sandboxuser \

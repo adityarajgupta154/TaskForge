@@ -35,7 +35,7 @@ tasks/*/
 !tasks/.gitkeep
 backend/tasks/*/
 !backend/tasks/.gitkeep
-output/*/
+output/*
 !output/.gitkeep
 jobs/
 *.egg-info/

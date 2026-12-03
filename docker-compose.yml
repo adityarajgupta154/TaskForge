@@ -1,4 +1,20 @@
 services:
+  factory:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["cli"]
+    container_name: taskforge-factory
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - ./output:/output
+      - /var/run/docker.sock:/var/run/docker.sock
+
   backend:
     build:
       context: ./backend
@@ -11,11 +27,11 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/data/taskforge.db
       TASKS_DIR: /app/tasks
-      SAMPLE_REPOS_DIR: /app/sample_repos
+      SAMPLE_REPOS_DIR: /app/tests/fixtures
     volumes:
       - ./backend:/app
       - ./tasks:/app/tasks
-      - ./sample_repos:/app/sample_repos
+      - ./output:/output
       - backend_data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
@@ -35,11 +51,11 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/data/taskforge.db
       TASKS_DIR: /app/tasks
-      SAMPLE_REPOS_DIR: /app/sample_repos
+      SAMPLE_REPOS_DIR: /app/tests/fixtures
     volumes:
       - ./backend:/app
       - ./tasks:/app/tasks
-      - ./sample_repos:/app/sample_repos
+      - ./output:/output
       - backend_data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
