@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -31,6 +32,11 @@ def init_db(engine: Engine | None = None) -> Engine:
     """Create all database tables if they do not exist."""
     target_engine = engine or build_engine()
     SQLModel.metadata.create_all(target_engine)
+    if target_engine.dialect.name == "sqlite":
+        with target_engine.begin() as conn:
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(llmcall)")).fetchall()}
+            if cols and "seed" not in cols:
+                conn.execute(text("ALTER TABLE llmcall ADD COLUMN seed INTEGER"))
     return target_engine
 
 
