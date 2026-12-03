@@ -50,6 +50,18 @@ CLI flags:
 - `--sandbox auto|docker|local`: uses Docker `--network none` containers when available (`docker`), or `LocalIsolatedSandboxRunner` (`local`, default fallback under `auto` when Docker daemon is unavailable).
 - `--check-github-issues`: queries GitHub issues/PRs in addition to local git/docs/AST novelty checks.
 - `--soft-gates`: runs S1–S6 quality gates (mutation score, changed-line coverage, clarity check, wrong-solution rejection) alongside H1–H8 hard validation gates.
+- `--harbor-validate auto|required|skip` & `--harbor-repeats N`: integrates `harbor lint` and `harbor run` (`nop` / `oracle`, `k=N` repeats for determinism/flakiness detection) inside the repair loop.
+- `--evidence-dir ./evidence`: emits Harbor `raw_logs/`, `SUMMARY.md`, `FAILURE_CASES.md`, `MANUAL_FIXES.md`, and `EVIDENCE_PACK.md`.
+
+Additional Phase C CLI commands:
+
+```bash
+# Run Harbor nop/oracle determinism & extra validity checks across ./output and write ./evidence
+python -m taskforge validate --tasks-dir ./output --out ./evidence --repeats 3 --extra-checks
+
+# Run same-seed repeatability (x2) + alternate-seed divergence comparison
+python -m taskforge repeatability --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --alt-seed 99 --out ./evidence/repeatability
+```
 
 ### 3. Standardized Linux Container Execution (Judges / CI)
 

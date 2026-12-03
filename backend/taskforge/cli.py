@@ -25,6 +25,10 @@ from app.llm.client import LLMClient, build_provider
 from app.logging_config import configure_logging
 from app.models import LLMCall, Repo, Task
 from app.pipeline.analyzer import analyze_repository
+from app.pipeline.evidence_harbor import (
+    run_harbor_repeatability_experiment,
+    validate_harbor_output_dir,
+)
 from app.pipeline.orchestrator import PipelineOrchestrator
 from app.pipeline.taxonomy import FEATURE_TAXONOMY
 from app.pipeline.upstream import (
@@ -35,6 +39,7 @@ from app.pipeline.upstream import (
 from app.sandbox.base import BaseSandboxRunner
 from app.sandbox.docker_runner import DockerSandboxRunner
 from app.sandbox.local_runner import LocalIsolatedSandboxRunner
+from app.validation.harbor_runner import HarborPrerequisiteError
 from app.variation.dedup import build_similarity_matrix
 from app.variation.metrics import compute_diversity_score
 from app.variation.novelty import build_upstream_knowledge
@@ -179,7 +184,162 @@ def _build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--dry-run", action="store_true", help="Verify repo, baseline, and plan without calling LLM generation")
     gen.add_argument("--resume", action="store_true", help="Reuse valid already-generated Harbor folders in --out")
     gen.add_argument("--cache-dir", type=Path, default=None, help="Override upstream git clone cache directory")
+    gen.add_argument(
+        "--harbor-validate",
+        choices=("auto", "required", "skip"),
+        default="auto",
+        help="Run official `harbor run` nop/oracle determinism check during generation (default: auto)",
+    )
+    gen.add_argument(
+        "--harbor-repeats",
+        type=int,
+        default=3,
+        help="Number of repeated Harbor nop/oracle runs per task (recommended: 3-5, default: 3)",
+    )
+    gen.add_argument("--solver-model", default=None, help="Override independent solver calibration model")
+    gen.add_argument("--evidence-dir", type=Path, default=None, help="Write Phase C ./evidence pack after generation")
+
+    val = sub.add_parser("validate", help="Validate generated Harbor tasks with `harbor run` (nop/oracle x repeats) & write evidence")
+    val.add_argument("--tasks-dir", type=Path, default=Path("./output"), help="Directory containing generated Harbor task folders")
+    val.add_argument("--out", "--evidence-dir", dest="out", type=Path, default=Path("./evidence"), help="Evidence output directory")
+    val.add_argument("--repeats", type=int, default=3, help="Harbor nop/oracle repeats per task (default: 3)")
+    val.add_argument("--extra-checks", action="store_true", help="Re-run S1/S2/S6 + independent solver checks")
+    val.add_argument("--solver-model", default=None, help="Override independent solver model for difficulty signal")
+    val.add_argument("--provider", default=None, help="Override LLM_PROVIDER for extra checks")
+    val.add_argument("--model", default=None, help="Override LLM_MODEL for extra checks")
+    val.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto", help="Sandbox backend for extra checks")
+    val.add_argument("--repo", default="click", help="Upstream repo for extra checks checkout (default: click)")
+    val.add_argument("--commit", default=None, help="Pinned 40-char commit SHA for extra checks")
+    val.add_argument("--cache-dir", type=Path, default=None, help="Override upstream cache dir")
+    val.add_argument(
+        "--allow-no-harbor",
+        action="store_true",
+        help="Allow running static/extra evidence generation even when Docker/harbor CLI are unavailable",
+    )
+
+    rep = sub.add_parser("repeatability", help="Run twice with same seed + once with alt seed and compare outputs")
+    rep.add_argument("--repo", default="click", help="Allowed upstream repo (default: click)")
+    rep.add_argument("--commit", required=True, help="Full 40-character upstream git commit SHA")
+    rep.add_argument("--count", type=int, default=5, help="Tasks per batch (default: 5)")
+    rep.add_argument("--seed", type=int, default=42, help="Primary seed run twice (default: 42)")
+    rep.add_argument("--alt-seed", type=int, default=99, help="Alternate seed for distinctness comparison (default: 99)")
+    rep.add_argument("--out", type=Path, default=Path("./evidence/repeatability"), help="Repeatability artifacts directory")
+    rep.add_argument("--provider", default=None, help="Override LLM_PROVIDER")
+    rep.add_argument("--model", default=None, help="Override LLM_MODEL")
+    rep.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto", help="Sandbox backend")
+    rep.add_argument("--harbor-validate", choices=("auto", "required", "skip"), default="auto", help="Harbor validation mode")
+    rep.add_argument("--harbor-repeats", type=int, default=3, help="Harbor repeats per task (default: 3)")
+    rep.add_argument("--soft-gates", action="store_true", help="Run soft gates during repeatability runs")
+    rep.add_argument("--cache-dir", type=Path, default=None, help="Override upstream cache dir")
     return parser
+
+
+def _configure_settings(args: argparse.Namespace):
+    _sync_env_api_keys()
+    settings = get_settings()
+    updates: dict[str, Any] = {}
+    if getattr(args, "provider", None):
+        updates["llm_provider"] = args.provider
+    if getattr(args, "model", None):
+        updates["llm_model"] = args.model
+    if getattr(args, "solver_model", None):
+        updates["calibration_model"] = args.solver_model
+    if updates:
+        settings = settings.model_copy(update=updates)
+    configure_logging(settings.log_level)
+    return settings
+
+
+def _require_live_key(settings) -> int | None:
+    if settings.llm_provider.lower().strip() in ("openai", "gemini") and _is_placeholder_api_key(settings.llm_api_key):
+        print(
+            f"ERROR: LLM_API_KEY (or provider key env var) is missing or holds a placeholder value for provider "
+            f"'{settings.llm_provider}'. Export a valid LLM_API_KEY in your environment (or .env) or use "
+            "'--provider fake' for offline tests.",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    settings = _configure_settings(args)
+    if args.extra_checks:
+        err = _require_live_key(settings)
+        if err is not None:
+            return err
+    try:
+        sbx, _ = _resolve_sandbox_runner(args.sandbox)
+        repo_base_dir: Path | None = None
+        if args.extra_checks:
+            checkout = prepare_upstream_checkout(args.repo, args.commit, cache_root=args.cache_dir)
+            repo_base_dir = checkout.repo_dir
+        evidence_out = args.out.resolve()
+        evidence_out.mkdir(parents=True, exist_ok=True)
+        val_engine = None
+        try:
+            llm_client = None
+            session_ctx = None
+            if args.extra_checks:
+                val_engine = init_db(build_engine(f"sqlite:///{(evidence_out / '.validate.db').as_posix()}"))
+                session_ctx = Session(val_engine)
+                session = session_ctx.__enter__()
+                llm_client = LLMClient(build_provider(settings), session, settings)
+            res = validate_harbor_output_dir(
+                args.tasks_dir,
+                evidence_dir=evidence_out,
+                repeats=args.repeats,
+                require_harbor=not args.allow_no_harbor,
+                run_extra_checks=args.extra_checks,
+                solver_model=args.solver_model,
+                sandbox_runner=sbx,
+                llm_client=llm_client,
+                repo_base_dir=repo_base_dir,
+                settings=settings,
+            )
+        finally:
+            if session_ctx is not None:
+                session_ctx.__exit__(None, None, None)
+            if val_engine is not None:
+                val_engine.dispose()
+    except (HarborPrerequisiteError, UpstreamRepoError, ValueError, LLMAuthError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    print(f"Validation completed (harbor={res['harbor_version'] or 'not_run'}): all_passed={res['all_passed']} -> {res['evidence_dir']}")
+    return 0 if res["all_passed"] else 1
+
+
+def _cmd_repeatability(args: argparse.Namespace) -> int:
+    settings = _configure_settings(args)
+    err = _require_live_key(settings)
+    if err is not None:
+        return err
+    try:
+        sbx, sbx_mode = _resolve_sandbox_runner(args.sandbox)
+        rep = run_harbor_repeatability_experiment(
+            repo_arg=args.repo,
+            commit=args.commit,
+            count=args.count,
+            seed=args.seed,
+            alt_seed=args.alt_seed,
+            out_dir=args.out,
+            sandbox_runner=sbx,
+            sandbox_mode=sbx_mode,
+            cache_dir=args.cache_dir,
+            settings=settings,
+            harbor_validate=args.harbor_validate,
+            harbor_repeats=args.harbor_repeats,
+            run_soft_gates=args.soft_gates,
+        )
+    except (HarborPrerequisiteError, UpstreamRepoError, LLMAuthError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Repeatability: same_seed_exact_match={rep['same_seed_exact_match']} "
+        f"| alt_seed_distinct={rep['alt_seed_distinct_tasks']} "
+        f"| diversity(run1={rep['seed_run1_diversity_score']}, alt={rep['alt_seed_diversity_score']})"
+    )
+    return 0 if (rep["same_seed_exact_match"] and rep["alt_seed_distinct_tasks"]) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "validate":
+        return _cmd_validate(args)
+    if args.command == "repeatability":
+        return _cmd_repeatability(args)
     if args.command != "generate":
         parser.print_help()
         return 2
@@ -195,27 +359,11 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: --count must be >= 1.", file=sys.stderr)
         return 2
 
-    _sync_env_api_keys()
-    settings = get_settings()
-    updates: dict[str, Any] = {}
-    if args.provider:
-        updates["llm_provider"] = args.provider
-    if args.model:
-        updates["llm_model"] = args.model
-    if updates:
-        settings = settings.model_copy(update=updates)
-
-    configure_logging(settings.log_level)
-
-    if not args.dry_run and settings.llm_provider.lower().strip() in ("openai", "gemini"):
-        if _is_placeholder_api_key(settings.llm_api_key):
-            print(
-                f"ERROR: LLM_API_KEY (or provider key env var) is missing or holds a placeholder value for provider "
-                f"'{settings.llm_provider}'. Export a valid LLM_API_KEY in your environment (or .env) or use "
-                "'--provider fake' for offline tests.",
-                file=sys.stderr,
-            )
-            return 2
+    settings = _configure_settings(args)
+    if not args.dry_run:
+        err = _require_live_key(settings)
+        if err is not None:
+            return err
 
     try:
         checkout = prepare_upstream_checkout(args.repo, args.commit, cache_root=args.cache_dir)
@@ -334,8 +482,10 @@ def main(argv: list[str] | None = None) -> int:
                 export_format="harbor",
                 upstream_meta=upstream_meta,
                 resume=args.resume,
+                harbor_validate=args.harbor_validate,
+                harbor_repeats=args.harbor_repeats,
             )
-        except LLMAuthError as exc:
+        except (LLMAuthError, HarborPrerequisiteError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             engine.dispose()
             return 2
@@ -389,6 +539,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f" - {item['task_id']} [{item['status']}] reason={item['rejection_reason']}")
         ok_count = len(validated)
     engine.dispose()
+
+    if args.evidence_dir and ok_count > 0:
+        validate_harbor_output_dir(
+            out_dir,
+            evidence_dir=args.evidence_dir,
+            repeats=args.harbor_repeats,
+            require_harbor=args.harbor_validate == "required",
+            run_extra_checks=False,
+            settings=settings,
+        )
 
     return 0 if ok_count >= args.count else 1
 

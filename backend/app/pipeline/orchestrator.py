@@ -35,6 +35,13 @@ from app.pipeline.taxonomy import (
 from app.sandbox.base import BaseSandboxRunner, SandboxConfig, sandbox_image_for_language
 from app.sandbox.docker_runner import DockerSandboxRunner
 from app.validation.gates import GateOutcome, TaskContext, is_js_ts_language
+from app.validation.harbor_runner import (
+    HarborValidationResult,
+    assert_harbor_prerequisites,
+    check_docker_running,
+    check_harbor_cli,
+    validate_harbor_task,
+)
 from app.validation.quality_gates import (
     run_s1_mutation,
     run_s2_coverage,
@@ -63,9 +70,9 @@ def _run_with_timeout(fn: Callable, timeout_sec: int, *args, **kwargs):
 
 
 def _pick_repair_target(failed_gate: str) -> str:
-    if failed_gate in ("H2", "H7"):
+    if failed_gate in ("H2", "H7", "HARBOR_NOP", "HARBOR_DETERMINISM"):
         return "tests"
-    if failed_gate in ("H3", "H4", "H8"):
+    if failed_gate in ("H3", "H4", "H8", "HARBOR_ORACLE", "HARBOR_LINT"):
         return "solver"
     return "solver"
 
@@ -83,6 +90,7 @@ class PipelineOrchestrator:
         stage_timeout_sec: int = 120,
         max_repair_retries: int = 2,
         embedder: BaseEmbeddingProvider | None = None,
+        harbor_command_runner: Callable | None = None,
     ) -> None:
         self.session = session
         self.llm = llm
@@ -91,6 +99,7 @@ class PipelineOrchestrator:
         self.stage_timeout_sec = stage_timeout_sec
         self.max_repair_retries = max_repair_retries
         self.embedder = embedder
+        self.harbor_command_runner = harbor_command_runner
 
         self.ideation = IdeationAgent(llm)
         self.spec_writer = SpecWriterAgent(llm)
@@ -134,6 +143,8 @@ class PipelineOrchestrator:
         export_format: Literal["auto", "harbor", "legacy"] = "auto",
         upstream_meta: dict[str, Any] | None = None,
         resume: bool = False,
+        harbor_validate: Literal["auto", "required", "skip"] = "auto",
+        harbor_repeats: int = 3,
     ) -> tuple[Run, list[Task]]:
         """Generate `count` tasks for `repo` using coverage/seeded planning, novelty guard, dedup, and repair."""
         run_id = f"run-{uuid.uuid4().hex[:8]}"
@@ -147,6 +158,19 @@ class PipelineOrchestrator:
             else export_format
         )
         u_meta = upstream_meta or {}
+        use_harbor_cli = False
+        harbor_version = ""
+        if resolved_format == "harbor" and harbor_validate != "skip":
+            if self.harbor_command_runner is not None:
+                use_harbor_cli = True
+                harbor_version = "0.25.0-custom"
+            elif harbor_validate == "required":
+                harbor_version = assert_harbor_prerequisites()
+                use_harbor_cli = True
+            else:
+                d_ok, _ = check_docker_running()
+                h_ok, harbor_version, _ = check_harbor_cli()
+                use_harbor_cli = d_ok and h_ok
 
         run = Run(
             id=run_id,
@@ -305,6 +329,9 @@ class PipelineOrchestrator:
                     export_format=resolved_format,
                     upstream_knowledge=upstream_knowledge,
                     upstream_meta=u_meta,
+                    use_harbor_cli=use_harbor_cli,
+                    harbor_repeats=harbor_repeats,
+                    harbor_version=harbor_version,
                 )
                 if task.title:
                     existing_titles.append(task.title)
@@ -379,6 +406,9 @@ class PipelineOrchestrator:
         export_format: Literal["harbor", "legacy"] = "legacy",
         upstream_knowledge: dict[str, Any] | None = None,
         upstream_meta: dict[str, Any] | None = None,
+        use_harbor_cli: bool = False,
+        harbor_repeats: int = 3,
+        harbor_version: str = "",
     ) -> Task:
         task_t0 = time.monotonic()
         u_meta = upstream_meta or {}
@@ -499,6 +529,7 @@ class PipelineOrchestrator:
         # 4. Validate + Automatic Repair Loop (max 2 retries)
         last_gates: list[GateOutcome] = []
         task_dir: Path | None = None
+        last_harbor_result: HarborValidationResult | None = None
         passed_all = False
         failure_summary = ""
 
@@ -578,13 +609,31 @@ class PipelineOrchestrator:
                         flakiness_runs=flakiness_runs,
                     )
                     last_gates = [*report.gates, h7_outcome]
-                    if report.passed:
+                    if report.passed and use_harbor_cli:
+                        last_harbor_result = validate_harbor_task(
+                            task_dir,
+                            repeats=harbor_repeats,
+                            logs_root=out_root / "_harbor_logs" / task.id,
+                            harbor_version=harbor_version,
+                            command_runner=self.harbor_command_runner,
+                        )
+                        harbor_gates = last_harbor_result.to_gate_outcomes()
+                        last_gates.extend(harbor_gates)
+                        if last_harbor_result.passed:
+                            passed_all = True
+                            break
+                        failing_harbor = next((g for g in harbor_gates if not g.passed), None)
+                        failed_gate = failing_harbor.gate_code if failing_harbor else "HARBOR_ORACLE"
+                        failure_summary = failing_harbor.reason if failing_harbor else "Harbor validation failed."
+                        failure_logs = last_harbor_result.failure_logs() or failure_summary
+                    elif report.passed:
                         passed_all = True
                         break
-                    failed_gate = report.failed_gate or "H3"
-                    failing_obj = next((g for g in report.gates if g.gate_code == failed_gate), None)
-                    failure_summary = failing_obj.reason if failing_obj else "Validation gate failed."
-                    failure_logs = failing_obj.logs if failing_obj else failure_summary
+                    else:
+                        failed_gate = report.failed_gate or "H3"
+                        failing_obj = next((g for g in report.gates if g.gate_code == failed_gate), None)
+                        failure_summary = failing_obj.reason if failing_obj else "Validation gate failed."
+                        failure_logs = failing_obj.logs if failing_obj else failure_summary
             else:
                 task_dir = write_task_package(
                     tasks_root=out_root,
@@ -704,11 +753,31 @@ class PipelineOrchestrator:
             "clarity": None,
             "quality_score": 0.0,
             "novelty_evidence": novelty_evidence,
+            "harbor_cli_verified": bool(last_harbor_result and last_harbor_result.passed),
+            "harbor_validation": (
+                {
+                    "harbor_version": last_harbor_result.harbor_version,
+                    "lint_passed": last_harbor_result.lint_passed,
+                    "nop_rewards": last_harbor_result.nop.rewards,
+                    "oracle_rewards": last_harbor_result.oracle.rewards,
+                    "flaky": last_harbor_result.flaky,
+                    "flaky_tests": last_harbor_result.flaky_tests,
+                    "raw_logs_dir": last_harbor_result.raw_logs_dir,
+                }
+                if last_harbor_result is not None
+                else None
+            ),
+            "network_disabled": True,
         }
         final_decision = "validated" if passed_all else "rejected"
 
         if passed_all and run_soft_gates and task_dir is not None:
             ctx_base = repo_dir if export_format == "harbor" else (task_dir / "repo_base")
+            instruction_text = (
+                (task_dir / "instruction.md").read_text(encoding="utf-8")
+                if export_format == "harbor" and (task_dir / "instruction.md").is_file()
+                else requirements_md
+            )
             hidden_map = (
                 {
                     f"tests_hidden/{Path(test_suite.test_file_path).name}": (
@@ -734,12 +803,12 @@ class PipelineOrchestrator:
             s2_out, cov_pct = run_s2_coverage(
                 self.sandbox, ctx, target_pct=self.settings.coverage_target_pct
             )
-            s5_out = run_s5_antileak(requirements_md, patch_text, ctx.hidden_tests)
+            s5_out = run_s5_antileak(instruction_text, patch_text, ctx.hidden_tests)
             s6_out, ws_rejected, ws_total = run_s6_wrong_solutions(
                 self.llm,
                 self.sandbox,
                 ctx,
-                requirements_md=requirements_md,
+                requirements_md=instruction_text,
                 target_modules=idea.target_modules,
                 run_id=run.id,
                 task_id=task.id,
@@ -748,7 +817,7 @@ class PipelineOrchestrator:
                 self.llm,
                 self.sandbox,
                 ctx,
-                requirements_md=requirements_md,
+                requirements_md=instruction_text,
                 repo_map=repo_map,
                 target_modules=idea.target_modules,
                 run_id=run.id,
@@ -759,7 +828,7 @@ class PipelineOrchestrator:
                 self.llm,
                 self.sandbox,
                 ctx,
-                requirements_md=requirements_md,
+                requirements_md=instruction_text,
                 repo_map=repo_map,
                 target_modules=idea.target_modules,
                 model=cal_model,
@@ -789,6 +858,14 @@ class PipelineOrchestrator:
                     "clarity": clarity_status,
                     "quality_score": verdict.quality_score,
                     "quality_breakdown": verdict.breakdown,
+                    "independent_solver": {
+                        "model": s4_out.details.get("solver_model", cal_model),
+                        "passed": bool(s4_out.details.get("solver_passed", pass_k > 0)),
+                        "pass_at_k": pass_k,
+                        "tokens": int(s4_out.details.get("solver_tokens", 0)),
+                        "cost_usd": float(s4_out.details.get("solver_cost_usd", 0.0)),
+                        "difficulty_signal": s4_out.details.get("difficulty_signal", "unknown"),
+                    },
                 }
             )
             final_decision = verdict.decision

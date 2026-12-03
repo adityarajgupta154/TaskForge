@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Any, Literal
 from pydantic import BaseModel, Field
 
+from sqlmodel import select
+
 from app.config import Settings, get_settings
 from app.llm.client import LLMClient
 from app.llm.prompts import render_template
+from app.models import LLMCall
 from app.pipeline.agent_schemas import FileEdit, SolverFileEdits
 from app.pipeline.agents import _format_files_for_prompt, _load_relevant_files, build_patch_from_edits
 from app.pipeline.analyzer import trim_repo_map_to_budget
@@ -672,6 +675,15 @@ def run_s4_solvability_calibration(
     relevant = _load_relevant_files(ctx.repo_base_dir, target_modules)
 
     passes = 0
+    existing_calls = (
+        llm.session.exec(
+            select(LLMCall.id).where(LLMCall.task_id == task_id, LLMCall.stage == "s4_calibration")
+        ).all()
+        if task_id
+        else []
+    )
+    prev_max_id = max(existing_calls) if existing_calls else 0
+
     for attempt_idx in range(k):
         prompt = render_template(
             "reference_solver.txt",
@@ -703,6 +715,22 @@ def run_s4_solvability_calibration(
         if res.exit_code == 0:
             passes += 1
 
+    new_calls = (
+        llm.session.exec(
+            select(LLMCall).where(
+                LLMCall.task_id == task_id,
+                LLMCall.stage == "s4_calibration",
+                LLMCall.id > prev_max_id,
+            )
+        ).all()
+        if task_id
+        else []
+    )
+    solver_tokens = sum(c.input_tokens + c.output_tokens for c in new_calls)
+    solver_cost = round(sum(c.cost_usd for c in new_calls), 6)
+    solver_model = (new_calls[0].model if new_calls else "") or model or llm.settings.calibration_model or llm.settings.llm_fast_model
+    difficulty_signal = "easy" if passes == k else ("calibrated" if passes > 0 else "hard_unsolved_by_baseline")
+
     pass_at_k = 1.0 if passes > 0 else 0.0
     label = "easy" if passes == k else ("calibrated" if passes > 0 else "unsolved")
     return (
@@ -711,7 +739,17 @@ def run_s4_solvability_calibration(
             gate_type="soft",
             passed=passes > 0,
             reason=f"Solvability pass@{k}={pass_at_k:.1f} ({passes}/{k} attempts passed; {label}).",
-            details={"k": k, "passes": passes, "pass_at_k": pass_at_k, "label": label},
+            details={
+                "k": k,
+                "passes": passes,
+                "pass_at_k": pass_at_k,
+                "label": label,
+                "solver_model": solver_model,
+                "solver_passed": passes > 0,
+                "solver_tokens": solver_tokens,
+                "solver_cost_usd": solver_cost,
+                "difficulty_signal": difficulty_signal,
+            },
         ),
         pass_at_k,
     )

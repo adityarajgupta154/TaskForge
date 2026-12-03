@@ -116,6 +116,7 @@ export TF_F2P_EXIT="$F2P_EXIT"
 export TF_TEST_FILENAME="{test_filename}"
 
 python - << 'PYEOF'
+import hashlib
 import json
 import os
 import xml.etree.ElementTree as ET
@@ -123,6 +124,7 @@ from pathlib import Path
 
 p2p_exit = int(os.environ.get("TF_P2P_EXIT", "1"))
 f2p_exit = int(os.environ.get("TF_F2P_EXIT", "1"))
+feature_log = Path("/logs/verifier/feature.log").read_text(encoding="utf-8", errors="replace") if Path("/logs/verifier/feature.log").is_file() else ""
 
 def parse_junit(path_str: str) -> dict[str, str]:
     p = Path(path_str)
@@ -155,8 +157,15 @@ f2p_outcomes = parse_junit("/tmp/f2p_junit.xml")
 expected_f2p = json.loads(Path("/tests/fail_to_pass.json").read_text(encoding="utf-8"))
 expected_f2p_names = [nid.split("::")[-1] for nid in expected_f2p]
 
-p2p_bad = [k for k, v in p2p_outcomes.items() if v in ("failed", "error")]
+p2p_bad = sorted(k for k, v in p2p_outcomes.items() if v in ("failed", "error"))
+p2p_outcomes_hash = hashlib.sha256(json.dumps(p2p_outcomes, sort_keys=True).encode("utf-8")).hexdigest()
 regression_ok = (p2p_exit == 0) and (len(p2p_bad) == 0) and (len(p2p_outcomes) > 0)
+
+f2p_collection_error = (
+    (not f2p_outcomes)
+    or any(v == "error" for v in f2p_outcomes.values())
+    or any(tok in feature_log for tok in ("ImportError", "ModuleNotFoundError", "SyntaxError", "ERROR collecting"))
+)
 
 f2p_by_name = {{k.split("::")[-1]: v for k, v in f2p_outcomes.items()}}
 total_f2p = len(expected_f2p_names) if expected_f2p_names else len(f2p_outcomes)
@@ -165,7 +174,7 @@ if expected_f2p_names:
 else:
     passed_f2p = sum(1 for v in f2p_outcomes.values() if v == "passed")
 
-if not regression_ok or total_f2p <= 0 or not f2p_outcomes:
+if not regression_ok or total_f2p <= 0 or not f2p_outcomes or f2p_collection_error:
     reward = 0.0
 elif passed_f2p >= total_f2p and f2p_exit == 0:
     reward = 1.0
@@ -181,9 +190,12 @@ Path("/logs/verifier/details.json").write_text(
             "p2p_exit": p2p_exit,
             "p2p_failures": p2p_bad[:20],
             "p2p_count": len(p2p_outcomes),
+            "p2p_outcomes_hash": p2p_outcomes_hash,
             "f2p_exit": f2p_exit,
             "f2p_passed": passed_f2p,
             "f2p_total": total_f2p,
+            "f2p_outcomes": dict(sorted(f2p_outcomes.items())),
+            "f2p_collection_error": f2p_collection_error,
         }},
         indent=2,
     ) + "\\n",
