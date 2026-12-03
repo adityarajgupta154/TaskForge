@@ -1,71 +1,422 @@
 # TaskForge — Harbor Coding Task Factory (Track 1)
 
-Automated coding-benchmark factory targeting **`pallets/click`** at a pinned 40-character upstream release commit and emitting self-contained **Harbor `0.25.x`** task packages (`instruction.md`, `task.toml`, `solution/`, `tests/`, `environment/`).
+**TaskForge** is an automated coding-benchmark generation, validation, and evidence platform aligned to **Harbor `0.25.x`** (Track 1: Coding Task Factory). Instead of relying on single-shot LLM prompting, TaskForge treats task generation as an isolated, verifiable manufacturing pipeline: given a pinned 40-character upstream release commit on **`pallets/click`**, it automatically checks out a pristine tree, verifies the baseline test suite, ideates novel non-bug-fix features, generates `instruction.md`, reference patches, and hidden tests under strict information barriers, validates tasks through deterministic offline gates + Harbor `nop`/`oracle` execution, and outputs self-contained task packages plus reproducibility evidence.
+
+> **Core CLI Entry Point:**
+> ```bash
+> python -m taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out ./output
+> ```
 
 ---
 
-## Architecture
+## Table of Contents
 
-- **Upstream Checkout & Baseline Verification ([upstream.py](backend/app/pipeline/upstream.py)):** Resolves allowed repositories (`click` / `pallets/click`), clones into `backend/data/repos_cache/`, checks out the exact 40-character `base_commit` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1` for Click `8.5.1`), enforces a pristine `git status` / `git diff`, builds cleanly, runs baseline `pytest`, and refuses to proceed if baseline tests fail.
-- **Knowledge Map & Novelty Check ([novelty.py](backend/app/variation/novelty.py)):** Indexes Python AST symbols/CLI flags across `src/click/`, `docs/`, `CHANGES*`, upstream git commits, and optional GitHub issues (`--check-github-issues`). Rejects bug fixes, trivial renames, and features that already exist upstream, recording evidence inside `task.toml` `[metadata].novelty_evidence`.
-- **Variation Taxonomy & Module Spread ([taxonomy.py](backend/app/pipeline/taxonomy.py), [planner.py](backend/app/variation/planner.py)):** Restricts ideation to 8 non-bug-fix categories (`parameter_type`, `option_command_behavior`, `help_formatting`, `shell_completion`, `validation_callback`, `env_config`, `api_extension`, `security_hardening`) spread across distinct Click modules and difficulties `1–5`.
-- **Isolated Agent Generation & Repair Loop ([agents.py](backend/app/pipeline/agents.py), [orchestrator.py](backend/app/pipeline/orchestrator.py)):** Spec Writer produces `instruction.md` (the only file shown to the evaluated AI, with pinned public interfaces); Test Writer works strictly from the spec without seeing any solution patch; Reference Solver generates targeted diffs (`solution.patch`); a max-2-retry repair loop feeds real failure logs back to repair; every LLM call logs `model`, `prompt_hash`, and `seed` to SQLite and `llm_audit.jsonl`.
-- **Harbor `0.25.x` Package Exporter ([harbor_exporter.py](backend/app/pipeline/harbor_exporter.py)):** Writes self-contained LF-normalized folders:
-  - `instruction.md` (strictly anti-leak checked via S5)
-  - `task.toml` (`schema_version = "1.4"`, `network_mode = "no-network"`, `[metadata]` with 40-char `base_commit`, license, seed, novelty evidence)
-  - `environment/Dockerfile` (`python:3.12-slim`, pinned `pytest==8.3.4` + `flit_core==3.12.0`, offline build at `base_commit`)
-  - `solution/solve.sh` + `solution/solution.patch`
-  - `tests/test_generated_feature.py`, `tests/fail_to_pass.json`, `tests/pass_to_pass.json`, and `tests/test.sh` (deterministic offline verifier writing `/logs/verifier/reward.txt` and `details.json`).
+1. [System Architecture](#system-architecture)
+2. [End-to-End Generation & Repair Flowchart](#end-to-end-generation--repair-flowchart)
+3. [Agent Isolation & Harbor Verifier Sequence](#agent-isolation--harbor-verifier-sequence)
+4. [Harbor 0.25.x Output Package & Reward Contract](#harbor-025x-output-package--reward-contract)
+5. [Validation Gates & Quality Scoring Rubric](#validation-gates--quality-scoring-rubric)
+6. [Variation Engine, Novelty Guard & Diversity Formula](#variation-engine-novelty-guard--diversity-formula)
+7. [CLI Commands & Configuration](#cli-commands--configuration)
+8. [Web Dashboard & API Surface](#web-dashboard--api-surface)
+9. [Repository Structure & Technology Stack](#repository-structure--technology-stack)
+10. [Docker Execution, Testing & Honest Runtime Status](#docker-execution-testing--honest-runtime-status)
 
 ---
 
-## Setup & Installation
+## System Architecture
 
-### 1. Environment Variables (No Hardcoded Secrets)
+TaskForge is split into six decoupled subsystems across a Python `taskforge` CLI, a FastAPI + SQLModel backend, an isolated container/subprocess sandbox layer, and a Next.js 14 dashboard:
 
-Copy `.env.example` to `.env` or export environment variables directly in your shell:
+```mermaid
+flowchart TB
+    subgraph Entry["1. Entry Points & Control Plane"]
+        CLI["Unified CLI: python -m taskforge\ngenerate | validate | repeatability"]
+        API["FastAPI Backend + SSE Stream\nbackend/app/main.py"]
+        UI["Next.js 14 App Router UI\nfrontend/src/app/*"]
+        UI -->|"HTTP + SSE"| API
+    end
 
-```bash
-cp .env.example .env
-# Export a valid API key before live generation:
-# export LLM_PROVIDER=openai
-# export LLM_API_KEY="sk-..."   # or OPENAI_API_KEY / GEMINI_API_KEY
+    subgraph Upstream["2. Upstream Repo & Knowledge Map"]
+        CHK["Upstream Checkout\npallets/click @ 40-char SHA\nbackend/app/pipeline/upstream.py"]
+        AST["AST & Symbol Analyzer\nPython AST + Tree-sitter\nbackend/app/pipeline/analyzer.py"]
+        NOV["Novelty & Duplicate Guard\nsource + docs + CHANGES + git + issues\nbackend/app/variation/novelty.py"]
+        CHK --> AST --> NOV
+    end
+
+    subgraph Factory["3. Planning & Isolated Multi-Agent Line"]
+        PLAN["3D Coverage Planner\ncategory x module x difficulty\nbackend/app/variation/planner.py"]
+        IDE["Ideation Agent\n8 non-bug-fix categories"]
+        SPEC["Spec Writer Agent\ninstruction.md + Pinned Interfaces"]
+        SOLV["Reference Solver Agent\nsolution.patch (FileEdit diffs)"]
+        TEST["Test Writer Agent\nSpec-Only (No Solution Access)"]
+        LLM["LLMClient Adapter\nOpenAI | Gemini | FakeLLM\nSHA-256 Cache + Seed Audit"]
+
+        PLAN --> IDE --> SPEC
+        SPEC --> SOLV
+        SPEC -.->|"instruction.md only"| TEST
+        IDE <--> LLM
+        SPEC <--> LLM
+        SOLV <--> LLM
+        TEST <--> LLM
+    end
+
+    subgraph Verify["4. Validation, Repair & Quality Control"]
+        EXP["Harbor 0.25.x Exporter\ninstruction.md + task.toml + solve.sh + test.sh"]
+        HVAL["Hard Gates Engine\nH1-H8 + Flakiness N=3..5\nbackend/app/validation/gates.py"]
+        HARB["Harbor CLI Runner\nharbor lint + nop (0.0) + oracle (1.0)\nbackend/app/validation/harbor_runner.py"]
+        SBX["Isolated Sandbox\nDocker --network none | Local Fallback\nbackend/app/sandbox/*"]
+        QUAL["Soft Quality Gates S1-S6\nMutation + Coverage + 3 Wrong Impls + Solver Signal\nbackend/app/validation/quality_gates.py"]
+        DEDUP["Similarity & Diversity\nTF-IDF + AST Structural Fingerprint\nbackend/app/variation/dedup.py"]
+
+        EXP --> HVAL --> HARB --> QUAL --> DEDUP
+        HVAL <--> SBX
+        HARB <--> SBX
+        QUAL <--> SBX
+    end
+
+    subgraph Outputs["5. Persistable Artifacts & Evidence"]
+        DB["SQLite State + Prompt Cache\ntaskforge.db + .taskforge_run.db"]
+        PKG["./output/\nHarbor Task Folders + manifest.json + llm_audit.jsonl"]
+        EVID["./evidence/\nSUMMARY.md + FAILURE_CASES.md + raw_logs/"]
+    end
+
+    CLI --> CHK
+    API --> CHK
+    NOV --> PLAN
+    SOLV --> EXP
+    TEST --> EXP
+    EXP -.-> DB
+    DEDUP --> PKG
+    DEDUP --> EVID
+    LLM --> DB
 ```
 
-### 2. Run the One-Command CLI (Repo Root or `backend/`)
+---
 
-```bash
-# Dry-run: verify pristine upstream checkout, run baseline Click tests, and preview the 5-slot variation plan
-python -m taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out ./output --dry-run
+## End-to-End Generation & Repair Flowchart
 
-# Full Harbor task generation
-python -m taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out ./output
+Every single task generated by `python -m taskforge generate` passes through strict fail-fast preconditions, an upstream novelty guard, isolated generation, and an automated repair loop (maximum 2 repair retries) before acceptance:
+
+```mermaid
+flowchart TD
+    Start(["Start: python -m taskforge generate"]) --> KeyCheck{"Valid LLM API Key?\n(Not placeholder / empty)"}
+    KeyCheck -->|"No"| FailKey(["Exit Code 2: Clear Auth Hint"])
+    KeyCheck -->|"Yes"| Pristine{"Clone/Checkout 40-char SHA\nPristine git status & diff?"}
+
+    Pristine -->|"Dirty or Short SHA"| FailRepo(["Exit Code 1: Refuse Dirty Base"])
+    Pristine -->|"Clean"| Baseline["Run Baseline Build + pytest\nRecord pass_to_pass_ids & runtime"]
+    Baseline -->|"Tests Fail"| FailBase(["Exit Code 1: Refuse Failing Base"])
+    Baseline -->|"All Pass"| Knowledge["Index Repo AST, docs/, CHANGES, git log"]
+
+    Knowledge --> Dry{"--dry-run flag?"}
+    Dry -->|"Yes"| DryOut(["Write dry_run_plan.json & Exit 0"])
+    Dry -->|"No"| PickCell["CoveragePlanner picks least-covered\n(category x module x difficulty)"]
+
+    PickCell --> IdeateLoop["Ideation Agent + Upstream Novelty Check\n(up to 3 ideation tries per slot)"]
+    IdeateLoop -->|"Exists Upstream / Bug-Fix / Rename"| IdeateFail{"Tries remaining?"}
+    IdeateFail -->|"Yes"| IdeateLoop
+    IdeateFail -->|"No"| RejectSlot["Reject Slot & Log Reason"]
+
+    IdeateLoop -->|"Novel Feature"| WriteSpec["Spec Writer builds instruction.md\n(Pinned interfaces, zero leaks)"]
+    WriteSpec --> SolveAndTest["Reference Solver creates solution.patch\nTest Writer (Spec-Only) creates tests + traceability"]
+
+    SolveAndTest --> H7Check{"H7 Spec-Test Traceability\nAll ACs covered, no extra behavior?"}
+    H7Check -->|"Fail"| RepairGate
+    H7Check -->|"Pass"| ExportPkg["Export Self-Contained Harbor Folder\ninstruction.md, task.toml, solution/, tests/, Dockerfile"]
+
+    ExportPkg --> HardGates["Run H1, H8, H2, H3, H4, H5, H6\nin --network none Sandbox"]
+    HardGates -->|"Fail"| RepairGate
+    HardGates -->|"Pass"| HarborActive{"Docker + harbor 0.25.x active\nor --harbor-validate required?"}
+
+    HarborActive -->|"Yes"| RunHarbor["Run harbor lint\nharbor run -a nop -k N\nharbor run -a oracle -k N"]
+    HarborActive -->|"No / Skip"| SoftCheck
+    RunHarbor -->|"nop != 0.0 or oracle != 1.0 or flaky or null"| RepairGate
+    RunHarbor -->|"nop=0.0 & oracle=1.0 deterministic"| SoftCheck
+
+    RepairGate{"Repair retries left (max 2)?"}
+    RepairGate -->|"Yes"| RouteRepair{"H2 / H7 / HARBOR_NOP /\nHARBOR_DETERMINISM?"}
+    RouteRepair -->|"Yes"| FixTests["Repair Tests from Verifier Logs"] --> H7Check
+    RouteRepair -->|"No"| FixPatch["Repair Reference Patch from Verifier Logs"] --> H7Check
+    RepairGate -->|"No (Exhausted)"| MoveRejected["Move to output/_rejected/ & Log Failure"]
+
+    SoftCheck{"--soft-gates enabled?"}
+    SoftCheck -->|"Yes"| RunSoft["Run S1 Mutation, S2 Coverage, S5 Anti-Leak,\nS6 3 Wrong Impls, S3 Clarity, S4 Solver Signal"] --> ScoreCalc["QualityScorer (0-100 Score)"] --> DedupCheck
+    SoftCheck -->|"No"| DedupCheck
+
+    DedupCheck{"Near-duplicate vs validated batch?"}
+    DedupCheck -->|"Duplicate"| MoveRejected
+    DedupCheck -->|"Distinct"| Validated["Accept Validated Harbor Task Folder\nRecord report in _reports/"]
+
+    Validated --> NextSlot{"Need more validated tasks?\n(attempts within count + 4)"}
+    MoveRejected --> NextSlot
+    RejectSlot --> NextSlot
+    NextSlot -->|"Yes"| PickCell
+    NextSlot -->|"No"| Finalize(["Write manifest.json, llm_audit.jsonl, evidence pack"])
 ```
 
-CLI flags:
-- `--repo click`: resolved against the strict Track 1 allowlist (`pallets/click`).
-- `--commit <40-char-sha>`: exact 40-character upstream git SHA (short SHAs and dirty repos are rejected).
-- `--dry-run`: runs repo checkout, baseline verification, novelty indexing, and variation planning without LLM calls (`dry_run_plan.json`).
-- `--resume`: reuses complete valid Harbor folders already in `--out` and completes up to `--count`.
-- `--sandbox auto|docker|local`: uses Docker `--network none` containers when available (`docker`), or `LocalIsolatedSandboxRunner` (`local`, default fallback under `auto` when Docker daemon is unavailable).
-- `--check-github-issues`: queries GitHub issues/PRs in addition to local git/docs/AST novelty checks.
-- `--soft-gates`: runs S1–S6 quality gates (mutation score, changed-line coverage, clarity check, wrong-solution rejection) alongside H1–H8 hard validation gates.
-- `--harbor-validate auto|required|skip` & `--harbor-repeats N`: integrates `harbor lint` and `harbor run` (`nop` / `oracle`, `k=N` repeats for determinism/flakiness detection) inside the repair loop.
-- `--evidence-dir ./evidence`: emits Harbor `raw_logs/`, `SUMMARY.md`, `FAILURE_CASES.md`, `MANUAL_FIXES.md`, and `EVIDENCE_PACK.md`.
+---
 
-Additional Phase C CLI commands:
+## Agent Isolation & Harbor Verifier Sequence
 
-```bash
-# Run Harbor nop/oracle determinism & extra validity checks across ./output and write ./evidence
-python -m taskforge validate --tasks-dir ./output --out ./evidence --repeats 3 --extra-checks
+To prevent test-to-solution leakage and keep evaluation honest, the **Test Writer** and the evaluated AI (`nop`, `oracle`, or independent calibration solver) never share solution visibility:
 
-# Run same-seed repeatability (x2) + alternate-seed divergence comparison
-python -m taskforge repeatability --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --alt-seed 99 --out ./evidence/repeatability
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SW as Spec Writer Agent
+    participant TW as Test Writer Agent
+    participant RS as Reference Solver
+    participant HE as Harbor Exporter
+    participant HV as Harbor Offline Verifier
+
+    Note over SW: Reads Repo Map and FeatureIdea only
+    SW->>HE: instruction.md (User Story, ACs, Pinned Interfaces)
+    SW-->>TW: instruction.md + Repo Map ONLY (zero patch context)
+    SW-->>RS: instruction.md + Target Source Excerpts
+
+    TW->>HE: tests/test_generated_feature.py + traceability
+    RS->>HE: solution/solution.patch (targeted git diff)
+
+    Note over HE: Builds base_commit Dockerfile and writes fail_to_pass.json + pass_to_pass.json
+    HE->>HV: Agent = nop (no solution applied)
+    HV->>HV: Run tests/test.sh (baseline tests + /tests/feature)
+    HV-->>HE: reward.txt = 0.0 (P2P pass, F2P fail without ImportError)
+
+    HE->>HV: Agent = oracle (solution/solve.sh applies patch)
+    HV->>HV: Run tests/test.sh (baseline tests + /tests/feature)
+    HV-->>HE: reward.txt = 1.0 (P2P pass, all F2P pass across k repeats)
 ```
 
-### 3. Standardized Linux Container Execution (Judges / CI)
+---
 
-Both [Dockerfile](Dockerfile) and [backend/Dockerfile](backend/Dockerfile) pin **`python:3.12-slim`**, all Python dependencies in [backend/requirements.txt](backend/requirements.txt), and **`harbor==0.25.0`**:
+## Harbor 0.25.x Output Package & Reward Contract
+
+Each validated task written by [`write_harbor_task_package`](backend/app/pipeline/harbor_exporter.py) is a standalone, Linux LF-normalized Harbor `0.25.x` package ready for judge evaluation:
+
+```text
+output/<task_id>/
+├── instruction.md                 # ONLY file exposed to the evaluated AI (pinned signatures + edge cases)
+├── task.toml                      # schema_version = "1.4", network_mode = "no-network", [metadata]
+├── environment/
+│   └── Dockerfile                 # FROM python:3.12-slim, pinned pytest==8.3.4 & flit_core==3.12.0, offline base_commit checkout
+├── solution/
+│   ├── solve.sh                   # Applies solution/solution.patch inside /app
+│   └── solution.patch             # Minimal unified git diff implementing the feature
+└── tests/
+    ├── test_generated_feature.py  # Pytest feature acceptance suite mapped to AC-1..AC-N
+    ├── fail_to_pass.json          # Extracted pytest nodeids expected to flip fail -> pass
+    ├── pass_to_pass.json          # Full upstream baseline regression nodeid list
+    └── test.sh                    # Offline deterministic runner writing /logs/verifier/reward.txt & details.json
+```
+
+### Verifier Reward Rules (`tests/test.sh`)
+
+| Outcome Condition | `/logs/verifier/reward.txt` | Recorded Diagnostics in `/logs/verifier/details.json` |
+| --- | --- | --- |
+| Any `pass_to_pass` baseline regression test fails OR `p2p_exit != 0` | `0.0` | `regression_ok: false`, `p2p_failures`, `p2p_outcomes_hash` |
+| Feature suite hits `ImportError`, `ModuleNotFoundError`, `SyntaxError`, or collection error | `0.0` | `f2p_collection_error: true`, captured `feature.log` |
+| Baseline suite passes cleanly (`regression_ok: true`), feature tests partially pass | `round(passed_f2p / total_f2p, 6)` | `f2p_passed`, `f2p_total`, sorted `f2p_outcomes` map |
+| Baseline suite passes cleanly AND all `fail_to_pass` tests pass (`f2p_exit == 0`) | `1.0` | Full deterministic `p2p_outcomes_hash` + `f2p_outcomes` |
+| Missing or non-numeric reward (`None` / exception) | Rejected as environment crash | `exception.txt` & `null_reward_count > 0` flagged |
+
+---
+
+## Validation Gates & Quality Scoring Rubric
+
+### 1. Hard Validation Gates (`backend/app/validation/gates.py`, `agents.py`, `harbor_runner.py`)
+
+Any failure in hard gates automatically triggers failure-aware repair (max 2 retries) or moves the task to `_rejected/`:
+
+| Gate Code | Check Name | Pass Condition |
+| --- | --- | --- |
+| **`H1`** | `BaselineHealthGate` | Unpatched `base_commit` existing test suite passes cleanly (`exit_code == 0`) |
+| **`H8`** | `PatchAppliesGate` | `git apply --check` applies `solution.patch` cleanly with no path traversal |
+| **`H2`** | `FailToPassGate` | New feature tests fail at base with genuine assertions (never `ImportError`, `SyntaxError`, or collection errors) |
+| **`H3`** | `ReferencePassesGate` | After applying `solution.patch`, all new feature tests pass cleanly |
+| **`H4`** | `NoRegressionGate` | After applying `solution.patch`, full upstream `pass_to_pass` suite passes with zero regressions |
+| **`H5`** | `DeterminismFlakinessGate` | Repeated sandbox runs (`N=3..5`, `TZ=UTC`, `PYTHONHASHSEED=42`) yield 0% outcome drift |
+| **`H6`** | `IsolationGate` | Sandbox runs under `--network none` with non-root UID (`10001`), confirming offline execution |
+| **`H7`** | Traceability Matrix | Every `AC-*` in `instruction.md` maps to `>= 1` test function, and no unmapped tests exist (`extra_behavior_flags == []`) |
+| **`HARBOR_LINT`** | Harbor Static Schema | `harbor lint <task_dir>` exits `0` cleanly (checks TOML schema & Dockerfile anti-leak) |
+| **`HARBOR_NOP`** | Harbor `nop` Agent Run | `harbor run -a nop -k N` returns `reward == 0.0` across all `N` repeats with zero regressions or import errors |
+| **`HARBOR_ORACLE`** | Harbor `oracle` Agent Run | `harbor run -a oracle -k N` returns `reward == 1.0` across all `N` repeats with zero regressions |
+| **`HARBOR_DETERMINISM`** | Harbor Repeat Parity | Rewards, `f2p_outcomes`, and `p2p_outcomes_hash` match across all `N` `nop` and `oracle` runs |
+
+### 2. Quantitative Quality Gates & Weighted Scorer (`backend/app/validation/quality_gates.py`, `scorer.py`)
+
+When `--soft-gates` (or `validate --extra-checks`) runs, `QualityScorer` computes a `0–100` score (default auto-validate threshold `MIN_QUALITY_SCORE = 60.0`):
+
+| Gate | Weight | What It Measures |
+| --- | ---: | --- |
+| **`S1` Mutation Score** | **25 pts** | AST/code mutants generated specifically on changed diff lines vs `MUTATION_TARGET_PCT` (`70%`) |
+| **`S2` Changed-Line Coverage** | **20 pts** | Line coverage of hidden acceptance tests over diff lines added/modified vs `COVERAGE_TARGET_PCT` (`90%`) |
+| **`S6` Wrong-Solution Rejection** | **20 pts** | Generates 3 deliberately flawed implementations (`ignore_edge_case`, `off_by_one`, `missing_validation`); hidden tests must fail all 3 |
+| **`S3` Spec Clarity Diagnosis** | **15 pts** | Independent solver runs from spec alone; failures diagnosed as `ambiguous_spec` (`needs_review`) vs `hard_task` |
+| **`S5` Anti-Leak Scan** | **10 pts** | Scans `instruction.md` for leaked implementation diff lines, assertion statements, or forbidden terms |
+| **`S4` Independent Solver Signal** | **10 pts** | Runs baseline model `k` times from `instruction.md` alone, logging `solver_model`, `solver_passed`, `solver_tokens`, `solver_cost_usd`, and `difficulty_signal` *(non-blocking difficulty signal)* |
+
+---
+
+## Variation Engine, Novelty Guard & Diversity Formula
+
+### Track 1 Feature Taxonomy (8 Allowed Categories, Zero Bug Fixes)
+Implemented in [`backend/app/pipeline/taxonomy.py`](backend/app/pipeline/taxonomy.py) (all `bug_fix` and seeded-bug logic removed):
+
+1. `parameter_type` — New `ParamType` subclasses or typed CLI parsing/conversion rules
+2. `option_command_behavior` — New option flags, mutually exclusive constraints, command/group execution behavior
+3. `help_formatting` — `HelpFormatter`, option grouping, usage rendering, compact/JSON help formatting
+4. `shell_completion` — `CompletionItem` metadata, script generation extensions, filtering/sorting
+5. `validation_callback` — Eager/deferred validation hooks, cross-parameter constraints
+6. `env_config` — `envvar` precedence, `auto_envvar_prefix`, `default_map` resolution, `Context` settings
+7. `api_extension` — Extensions to `Context`, `Command`, `Group`, decorators, or `CliRunner`
+8. `security_hardening` — Safe secret redaction, size bounds, or path containment checks *(never exploits/vulnerabilities)*
+
+### Coverage Planner, Novelty Guard & Composite Diversity
+- **Novelty Check ([novelty.py](backend/app/variation/novelty.py)):** Checks proposed symbols/CLI flags/summaries against Click AST symbols (`569` indexed on `8.5.1`), `docs/`, `CHANGES*`, `git log`, and optional GitHub Issues (`--check-github-issues`), recording proof in `task.toml` `[metadata].novelty_evidence`.
+- **Module-Spread 3D Coverage Matrix ([planner.py](backend/app/variation/planner.py)):** Balances `(category × module × difficulty)` while filtering private internal modules (`/_*.py`) and weighting unvisited source modules so a 5-task batch spans 5 distinct Click modules and difficulty levels `1–5`.
+- **Objective Difficulty (`compute_difficulty`):** Computed from changed lines (`>=40`, `>=120`), files touched (`>=3`, `>=6`), distinct modules (`>=2`), new abstraction flag, edge-case count (`>=4`), and optional solver pass rate.
+- **Deduplication ([dedup.py](backend/app/variation/dedup.py)):** Hybrid cosine TF-IDF similarity (`SIMILARITY_THRESHOLD = 0.82`) + Python AST structural patch fingerprint check.
+- **Diversity Score Formula ([metrics.py](backend/app/variation/metrics.py)):**
+  `diversity_score = 0.35 * category_entropy + 0.25 * difficulty_spread + 0.20 * module_spread + 0.20 * (1 - mean_pairwise_similarity)`
+
+---
+
+## CLI Commands & Configuration
+
+### 1. Environment Variables (`.env.example`)
+TaskForge reads credentials **only** from environment variables or `.env` (auto-syncing `OPENAI_API_KEY` or `GEMINI_API_KEY` into `LLM_API_KEY`, and rejecting `.env.example` template placeholders or HTTP `401`/`403` errors immediately):
+
+```env
+LLM_PROVIDER=openai          # openai | gemini | fake
+LLM_API_KEY=your-api-key-here
+LLM_MODEL=gpt-4o-mini
+LLM_FAST_MODEL=gpt-4o-mini
+LLM_STRONG_MODEL=gpt-4o
+RUN_BUDGET_CAP_USD=2.00
+FLAKINESS_RUNS=5
+SIMILARITY_THRESHOLD=0.82
+MUTATION_TARGET_PCT=70.0
+COVERAGE_TARGET_PCT=90.0
+MIN_QUALITY_SCORE=60.0
+```
+
+### 2. Primary CLI Commands (`python -m taskforge` from Repo Root or `backend/`)
+
+```bash
+# 1. Dry-run: verify pristine upstream checkout, run baseline Click suite (2,350 tests), index symbols, preview 5 slots
+python -m taskforge generate \
+  --repo click \
+  --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 \
+  --count 5 \
+  --seed 42 \
+  --out ./output \
+  --dry-run
+
+# 2. Full Harbor generation + validation + evidence output
+python -m taskforge generate \
+  --repo click \
+  --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 \
+  --count 5 \
+  --seed 42 \
+  --out ./output \
+  --sandbox docker \
+  --harbor-validate required \
+  --harbor-repeats 3 \
+  --soft-gates \
+  --evidence-dir ./evidence
+
+# 3. Validate existing Harbor packages independently (nop=0.0, oracle=1.0 x repeats + extra checks -> ./evidence)
+python -m taskforge validate \
+  --tasks-dir ./output \
+  --out ./evidence \
+  --repeats 3 \
+  --extra-checks \
+  --solver-model gpt-4o-mini
+
+# 4. Run repeatability experiment (seed 42 twice + alt-seed 99 comparison)
+python -m taskforge repeatability \
+  --repo click \
+  --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 \
+  --count 5 \
+  --seed 42 \
+  --alt-seed 99 \
+  --out ./evidence/repeatability
+```
+
+| Flag (`generate`) | Default | Purpose |
+| --- | --- | --- |
+| `--repo` | *(required)* | Allowed upstream repo slug (`click` / `pallets/click`) |
+| `--commit` | *(required)* | Exact 40-char upstream git SHA (`8.5.1` -> `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) |
+| `--count` / `--seed` | `5` / `42` | Number of validated Harbor tasks and deterministic base seed |
+| `--out` | `./output` | Output root for task folders, `baseline.json`, `manifest.json`, `llm_audit.jsonl` |
+| `--dry-run` / `--resume` | `false` | Preview baseline + plan without LLM calls / reuse complete Harbor folders in `--out` |
+| `--sandbox` | `auto` | `docker` (strict `--network none`), `local` (`LocalIsolatedSandboxRunner`), or `auto` |
+| `--harbor-validate` / `--harbor-repeats` | `auto` / `3` | Integrate `harbor lint` + `harbor run` (`nop`/`oracle`, `3..5` repeats) inside repair loop |
+| `--soft-gates` / `--solver-model` | `false` / `None` | Enable `S1–S6` quality gates and override independent calibration solver model |
+| `--check-github-issues` | `false` | Query upstream GitHub issues/PRs in addition to local AST/docs/git novelty checks |
+| `--evidence-dir` | `None` | Automatically emit Phase C `SUMMARY.md`, `FAILURE_CASES.md`, `MANUAL_FIXES.md`, and `raw_logs/` |
+
+---
+
+## Web Dashboard & API Surface
+
+Alongside the CLI, TaskForge includes a FastAPI backend (`:8000`) and Next.js 14 dashboard (`:3000`):
+
+- **UI Pages (`frontend/src/app/`):**
+  - `/` (Overview & validation funnel), `/repos`, `/repos/[id]` (AST module browser), `/generate` (batch run launcher), `/runs/[id]` (live SSE stage stepper), `/tasks`, `/tasks/[id]` (side-by-side Monaco diff viewer, gate pills, traceability matrix), `/analytics` (3D coverage heatmap & diversity metrics), `/arena` (Solver Arena leaderboard & custom diff grader), `/exports` (ZIP, JSONL & Evidence Pack), `/status` (Docker/SQLite/LLM health with fix hints), `/settings`.
+- **FastAPI Routers (`backend/app/routers/`):** `repos`, `runs`, `tasks`, `arena`, `analytics`, `exports`, `demo`, `settings`, plus `/health` and `/health/details`.
+
+---
+
+## Repository Structure & Technology Stack
+
+### Folder Structure
+```text
+TaskForge/
+├── taskforge/                     # Repo-root CLI bridge (`python -m taskforge ...`)
+├── Dockerfile                     # Standardized Linux pipeline image (python:3.12-slim + harbor==0.25.0)
+├── docker-compose.yml             # `factory` (CLI profile), `backend`, `worker`, `frontend` services
+├── start.ps1 / Makefile           # Windows & cross-platform local launcher scripts
+├── backend/
+│   ├── Dockerfile                 # Backend API + Harbor worker container (python:3.12-slim)
+│   ├── requirements.txt           # Pinned backend & testing dependencies
+│   ├── taskforge/cli.py           # Unified `generate`, `validate`, `repeatability` CLI implementation
+│   ├── app/
+│   │   ├── pipeline/              # upstream.py, analyzer.py, taxonomy.py, agents.py, orchestrator.py, harbor_exporter.py, evidence_harbor.py
+│   │   ├── variation/             # planner.py, novelty.py, dedup.py, metrics.py, variants.py
+│   │   ├── validation/            # gates.py, harbor_runner.py, quality_gates.py, scorer.py, validator.py, parser.py
+│   │   ├── sandbox/               # base.py, docker_runner.py, local_runner.py
+│   │   ├── llm/                   # base.py, client.py, providers.py, prompts.py, prompt_templates/*.txt
+│   │   ├── services/              # arena.py, demo_loader.py, exporter.py, run_manager.py
+│   │   └── routers/               # FastAPI route modules
+│   └── tests/
+│       ├── test_harbor_pipeline.py
+│       ├── test_harbor_phase_c.py
+│       └── fixtures/              # Internal unit-test fixtures ONLY (never submission targets)
+├── frontend/                      # Next.js 14 App Router UI (TypeScript, Tailwind, Recharts, Monaco)
+├── sandbox/
+│   ├── python.Dockerfile          # Isolated `--network none` Python 3.12 test image (flit_core, pytest, mutmut)
+│   └── node.Dockerfile            # Isolated `--network none` Node 20 test image (internal fixture tests)
+└── output/ & evidence/            # Generated Harbor task packages, manifests, raw logs & evidence tables
+```
+
+### Technology Stack Summary
+
+| Layer | Technologies Used |
+| --- | --- |
+| **Core Backend & CLI** | Python (`3.11` / `3.12`), FastAPI (`0.115.6`), Uvicorn (`0.32.1`), Pydantic (`2.10.3`), SQLModel (`0.0.22`) + SQLite, `httpx`, `tomli-w`, `flit_core` |
+| **LLM Integration** | Swappable provider adapter for OpenAI Chat Completions, Google Gemini, and `FakeLLMClient` with SHA-256 prompt-hash caching & cost/seed logging |
+| **Code Analysis & Quality** | Python `ast`, `tree-sitter` (`0.23.2`), `pytest` (`8.3.4`), `pytest-cov` (`6.0.0`), `mutmut` (`3.2.2`), JUnit XML parsing, TF-IDF + AST structural hashing |
+| **Benchmark & Containers** | Harbor (`0.25.0`), Git CLI, `pallets/click` (`8.5.1`), Docker & Docker Compose (`python:3.12-slim` with `--network none` offline isolation) |
+| **Frontend UI** | Next.js `14.2.21`, React `18.3.1`, TypeScript `5.7.2`, Tailwind CSS `3.4.17`, Recharts, Framer Motion, Monaco Editor, Lucide Icons |
+
+---
+
+## Docker Execution, Testing & Honest Runtime Status
+
+### 1. Standardized Linux Pipeline Image (Recommended for Clean Judge / CI Hosts)
+Because **`harbor==0.25.0` requires Python `>=3.12`** and containerized verification requires a Linux Docker daemon, both root [Dockerfile](Dockerfile) and [backend/Dockerfile](backend/Dockerfile) pin `python:3.12-slim` + `harbor==0.25.0`:
 
 ```bash
 docker build -t taskforge .
@@ -74,29 +425,26 @@ docker run --rm \
   -e LLM_API_KEY="$LLM_API_KEY" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$(pwd)/output:/output" \
-  taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out /output
-```
+  taskforge generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out /output --sandbox docker --harbor-validate required --harbor-repeats 3 --soft-gates
 
-Or via Docker Compose CLI profile:
-
-```bash
+# Or using Docker Compose CLI profile:
 docker compose --profile cli run --rm factory generate --repo click --commit cf19179e8e2fd54c601378cec9e0d21bb12b6fb1 --count 5 --seed 42 --out /output
 ```
 
-### 4. Local Python Environment & Tests
+### 2. Local Host Testing & Virtual Environment
+- **Using `uv` (recommended on Windows/Linux for Harbor `0.25.0`):**
+  ```bash
+  uv python install 3.12
+  uv venv --python 3.12 backend/.venv312
+  uv pip install --python backend/.venv312/Scripts/python.exe -r backend/requirements.txt harbor==0.25.0
+  ```
+- **Automated Test Suite (`backend/tests/`):**
+  ```bash
+  cd backend
+  pytest tests/test_harbor_pipeline.py tests/test_harbor_phase_c.py -v
+  ```
 
-All dependencies in [backend/requirements.txt](backend/requirements.txt) are version-pinned. Note that `harbor==0.25.0` requires Python `>=3.12` (installed inside the Dockerfiles); host unit/integration tests run on Python 3.11+ inside `backend/.venv`:
-
-```bash
-cd backend
-python -m venv .venv
-pip install -r requirements.txt
-pytest tests/test_harbor_pipeline.py -v
-```
-
----
-
-## Internal Unit-Test Fixtures & Host Constraints
-
-- Legacy sample repositories (`shop-api`, `taskboard`, `inventory-service`) were moved to [backend/tests/fixtures/](backend/tests/fixtures/) and are **strictly internal unit-test fixtures**, never submission targets (`taskforge` refuses any non-allowlisted repo).
-- Running container-based validation (`--sandbox docker` and `harbor run`) requires an active Linux Docker daemon; hosts without Docker fall back to `--sandbox auto` (`local_isolated`, recorded explicitly as `verified_in_docker=false` in `baseline.json` and `manifest.json`).
+### 3. Verified vs. Host-Dependent Notes
+- **Verified offline & locally:** Upstream `pallets/click` `8.5.1` (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`) clean checkout & `2,350`-test baseline run, `569`-symbol knowledge indexing, seeded 5-module `--dry-run` variation plan, fail-fast placeholder/invalid key guards, and **49 passing non-`TestClient` automated backend tests** (`1` live-E2E test skipped; `test_harbor_pipeline.py` & `test_harbor_phase_c.py` exercise Harbor packaging, `nop`/`oracle` log parsing, flakiness detection, 2-retry repair loop, `S1–S6` quality gates, solver telemetry, repeatability, and evidence generation using `FakeLLMClient` and mocked Harbor CLI responses).
+- **Requires Docker + Harbor `0.25.x` + Valid API Key:** Live multi-task OpenAI/Gemini generation into `./output` and real container-based `harbor run -a nop` / `-a oracle` runs require Docker Desktop/engine running, `harbor==0.25.0` (Python `>=3.12`), and a non-placeholder `LLM_API_KEY`.
+- **Internal Test Fixtures Disclaimer:** Legacy repositories moved into [`backend/tests/fixtures/`](backend/tests/fixtures/README.md) (`shop-api`, `taskboard`, `inventory-service`) are strictly isolated offline unit-test fixtures and are never accepted as Track 1 submission targets.
