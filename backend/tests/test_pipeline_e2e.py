@@ -28,7 +28,7 @@ from app.pipeline.taxonomy import FEATURE_TAXONOMY, compute_difficulty
 from app.sandbox.base import BaseSandboxRunner, SandboxConfig, SandboxResult
 from app.schemas import RepoCreateRequest
 
-_SHOP_API_DIR = Path(__file__).resolve().parents[2] / "sample_repos" / "shop-api"
+_SHOP_API_DIR = Path(__file__).resolve().parent / "fixtures" / "shop-api"
 
 _PASS_XML = b"""<?xml version="1.0" encoding="utf-8"?>
 <testsuite name="pytest" tests="2" failures="0" errors="0" time="0.10">

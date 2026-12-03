@@ -568,7 +568,7 @@ def _find_typescript_package(repo_dir: Path) -> Path | None:
     """Locate an installed TypeScript compiler module for AST parsing without modifying repo."""
     candidates = [
         repo_dir / "node_modules" / "typescript",
-        Path(__file__).resolve().parents[3] / "sample_repos" / "inventory-service" / "node_modules" / "typescript",
+        Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "inventory-service" / "node_modules" / "typescript",
         Path(__file__).resolve().parents[3] / "frontend" / "node_modules" / "typescript",
     ]
     for cand in candidates:

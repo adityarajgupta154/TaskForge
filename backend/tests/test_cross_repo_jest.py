@@ -27,7 +27,7 @@ from app.validation.quality_gates import generate_jsts_mutants, run_s2_coverage
 from app.validation.validator import Validator
 from scripts.cross_repo_experiment import _CrossRepoOfflineSandbox, run_cross_repo_experiment
 
-_SAMPLE_ROOT = Path(__file__).resolve().parents[2] / "sample_repos"
+_SAMPLE_ROOT = Path(__file__).resolve().parent / "fixtures"
 _TASKBOARD_DIR = _SAMPLE_ROOT / "taskboard"
 _INVENTORY_DIR = _SAMPLE_ROOT / "inventory-service"
 

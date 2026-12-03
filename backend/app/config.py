@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     database_url: str = Field(default="sqlite:///./data/taskforge.db", description="SQLAlchemy/SQLModel DB URL")
     log_level: str = Field(default="INFO", description="Root logging level")
     tasks_dir: Path = Field(default=Path("./tasks"), description="Directory storing generated task packages")
-    sample_repos_dir: Path = Field(default=Path("./sample_repos"), description="Directory storing bundled sample repos")
+    sample_repos_dir: Path = Field(default=Path("./tests/fixtures"), description="Internal unit-test fixture repos only")
 
 
 @lru_cache

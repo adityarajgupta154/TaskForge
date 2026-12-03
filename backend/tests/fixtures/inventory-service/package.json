@@ -1,0 +1,27 @@
+{
+  "name": "inventory-service",
+  "version": "0.1.0",
+  "description": "Deterministic warehouse SKU & stock reservation service in TypeScript, Express, and Jest",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "jest --runInBand"
+  },
+  "dependencies": {
+    "express": "4.21.1"
+  },
+  "devDependencies": {
+    "@types/express": "4.17.21",
+    "@types/jest": "29.5.14",
+    "@types/node": "20.17.6",
+    "@types/supertest": "6.0.2",
+    "jest": "29.7.0",
+    "supertest": "7.0.0",
+    "ts-jest": "29.2.5",
+    "typescript": "5.6.3"
+  }
+}

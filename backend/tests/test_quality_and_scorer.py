@@ -39,7 +39,7 @@ from app.validation.quality_gates import (
 )
 from app.validation.scorer import QualityScorer
 
-_SHOP_API_DIR = Path(__file__).resolve().parents[2] / "sample_repos" / "shop-api"
+_SHOP_API_DIR = Path(__file__).resolve().parent / "fixtures" / "shop-api"
 
 
 class _QualitySandboxRunner(BaseSandboxRunner):

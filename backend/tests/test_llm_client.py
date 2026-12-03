@@ -23,7 +23,7 @@ class SampleIdea(BaseModel):
 
 
 def _seed_run(session: Session, budget_cap: float = 1.0) -> Run:
-    repo = Repo(id="repo-1", name="shop-api", local_path="./sample_repos/shop-api")
+    repo = Repo(id="repo-1", name="shop-api", local_path="./tests/fixtures/shop-api")
     run = Run(id="run-1", repo_id="repo-1", budget_cap_usd=budget_cap)
     session.add(repo)
     session.add(run)

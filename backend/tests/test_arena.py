@@ -20,7 +20,7 @@ from app.routers.repos import get_sandbox_runner
 from app.sandbox.base import BaseSandboxRunner, SandboxConfig, SandboxResult
 from app.services.arena import grade_pasted_diff, run_arena_model
 
-_SHOP_API_DIR = Path(__file__).resolve().parents[2] / "sample_repos" / "shop-api"
+_SHOP_API_DIR = Path(__file__).resolve().parent / "fixtures" / "shop-api"
 _SECRET_MARKER = "SECRET_HIDDEN_SENTINEL_DO_NOT_LEAK_9911"
 
 _PASS_XML = (

@@ -120,10 +120,10 @@ def _materialize_source(
         candidate = Path(payload.source_uri)
         if not candidate.is_absolute():
             rel_candidate = settings.sample_repos_dir / payload.source_uri
-            root_candidate = Path(__file__).resolve().parents[3] / "sample_repos" / payload.source_uri
-            candidate = rel_candidate if rel_candidate.is_dir() else root_candidate
+            fixture_candidate = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / payload.source_uri
+            candidate = rel_candidate if rel_candidate.is_dir() else fixture_candidate
         if not candidate.is_dir():
-            raise IngestionError(f"Sample repository not found: {candidate}")
+            raise IngestionError(f"Sample repository fixture not found: {candidate}")
         name = payload.name or candidate.name
         return name, candidate.resolve()
 

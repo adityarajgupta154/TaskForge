@@ -20,7 +20,7 @@ from app.pipeline.ingestion import IngestionError, detect_stack
 from app.routers.repos import get_sandbox_runner
 from app.sandbox.base import BaseSandboxRunner, SandboxConfig, SandboxResult
 
-_SHOP_API_DIR = Path(__file__).resolve().parents[2] / "sample_repos" / "shop-api"
+_SHOP_API_DIR = Path(__file__).resolve().parent / "fixtures" / "shop-api"
 
 _BASELINE_XML = (
     '<?xml version="1.0" encoding="utf-8"?>'

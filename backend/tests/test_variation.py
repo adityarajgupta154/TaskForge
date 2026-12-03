@@ -35,7 +35,7 @@ from scripts.repeatability_experiment import (
     run_experiment,
 )
 
-_SHOP_API_DIR = Path(__file__).resolve().parents[2] / "sample_repos" / "shop-api"
+_SHOP_API_DIR = Path(__file__).resolve().parent / "fixtures" / "shop-api"
 
 
 def test_same_seed_gives_identical_plan_and_spec_different_seeds_differ(

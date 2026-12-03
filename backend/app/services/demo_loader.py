@@ -40,7 +40,7 @@ def load_demo_data(session: Session, *, tasks_root: Path | None = None) -> dict[
     settings = get_settings()
     out_root = tasks_root or settings.tasks_dir
     out_root.mkdir(parents=True, exist_ok=True)
-    sample_root = Path(__file__).resolve().parents[3] / "sample_repos"
+    sample_root = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 
     repo_defs = [
         ("shop-api", "repo-demo-shop", "python", "fastapi", "pytest", 16),
