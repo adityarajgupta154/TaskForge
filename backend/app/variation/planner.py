@@ -90,6 +90,7 @@ class CoveragePlanner:
             for diff in self.difficulties
         }
         self.category_counts: dict[str, int] = {cat: 0 for cat in self.categories}
+        self.module_counts: dict[str, int] = {mod: 0 for mod in self.modules}
         self.difficulty_counts: dict[int, int] = {diff: 0 for diff in self.difficulties}
 
     def record_task(self, *, category: str, module: str, difficulty: int) -> None:
@@ -100,6 +101,8 @@ class CoveragePlanner:
         if diff_clamped in self.difficulty_counts:
             self.difficulty_counts[diff_clamped] += 1
         matched_mod = next((m for m in self.modules if module in m or m in module), self.modules[0])
+        if matched_mod in self.module_counts:
+            self.module_counts[matched_mod] += 1
         key = (category, matched_mod, diff_clamped)
         if key in self.counts:
             self.counts[key] += 1
@@ -107,15 +110,26 @@ class CoveragePlanner:
     def pick_next(self, seed: int) -> SeedPlan:
         """Pick the least-covered (category, module, difficulty) cell, using seed to break ties."""
         rng = random.Random(seed)
-        # Prioritize cells whose category AND difficulty AND exact cell have lowest counts.
+        # Prioritize cells whose category, module, difficulty, and 3D cell have lowest counts.
         min_score = min(
-            (self.category_counts[cat] * 100 + self.difficulty_counts[diff] * 10 + cnt)
-            for (cat, _mod, diff), cnt in self.counts.items()
+            (
+                self.category_counts[cat] * 1000
+                + self.module_counts[mod] * 100
+                + self.difficulty_counts[diff] * 10
+                + cnt
+            )
+            for (cat, mod, diff), cnt in self.counts.items()
         )
         candidates = [
             cell
             for cell, cnt in sorted(self.counts.items())
-            if (self.category_counts[cell[0]] * 100 + self.difficulty_counts[cell[2]] * 10 + cnt) == min_score
+            if (
+                self.category_counts[cell[0]] * 1000
+                + self.module_counts[cell[1]] * 100
+                + self.difficulty_counts[cell[2]] * 10
+                + cnt
+            )
+            == min_score
         ]
         chosen_cat, chosen_mod, chosen_diff = rng.choice(candidates)
         return SeedPlan(
